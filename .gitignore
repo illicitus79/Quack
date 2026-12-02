@@ -1,0 +1,21 @@
+# Local runtime and model downloads
+/.venv/
+/models/
+
+# Personal notes and lists
+/data/
+*.sqlite3
+*.sqlite3-*
+
+# Python caches and local configuration
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.log
+
+# Windows Explorer files
+Thumbs.db
+Desktop.ini

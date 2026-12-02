@@ -3,10 +3,13 @@ import sqlite3
 import threading
 import tkinter as tk
 
-from quack_audio import Microphone, Speech, audio_is_ready
-from quack_chat import MODEL, OllamaChat
+from quack_audio import Microphone, Speech, playback_ready, transcription_ready
+from quack_chat import OllamaChat
+from quack_config import load_settings, save_settings
 from quack_hands_free import PAUSE_SECONDS, HandsFreeListener
 from quack_notebook import Notebook
+from quack_preferences import Preferences
+from quack_wake import WakeGate
 
 
 PAPER = "#f5f1e7"
@@ -23,20 +26,25 @@ LABEL = ("Consolas", 10)
 class Quack:
     def __init__(self, root):
         self.root = root
-        self.chat = OllamaChat()
+        self.settings = load_settings()
+        self.chat = OllamaChat(self.settings.chat_model)
         self.notebook = Notebook()
         self.notebook_window = None
         self.microphone = Microphone()
-        self.speech = Speech()
+        self.speech = Speech(self.settings)
         self.events = queue.Queue()
         self.status = tk.StringVar()
         self.speak_enabled = tk.BooleanVar(value=True)
-        self.audio_ready = audio_is_ready()
+        self.audio_ready = transcription_ready(self.settings)
+        self.voice_ready = playback_ready(self.settings)
         self.recording = False
         self.click_recording = False
         self.press_event_time = 0
         self.capture_timer = None
         self.hands_free_enabled = False
+        self.wake_gate = None
+        self.preferences = None
+        self.settings_active = False
         self.hands_free_listener = None
         self.hands_free_speaking = False
         self.resume_timer = None
@@ -63,11 +71,19 @@ class Quack:
         title = tk.Frame(header, bg=PAPER)
         title.pack(side="left")
         tk.Label(title, text="Quack", font=("Georgia", 29, "bold"), fg=INK, bg=PAPER).pack(anchor="w")
-        tk.Label(title, text=MODEL, font=LABEL, fg=MUTED, bg=PAPER).pack(anchor="w")
+        self.model_label = tk.Label(title, text=self.chat.model, font=LABEL, fg=MUTED, bg=PAPER, wraplength=265, justify="left")
+        self.model_label.pack(anchor="w")
         self.new_chat = self.button(header, "New chat", self.clear_chat)
         self.new_chat.pack(side="right", anchor="s", pady=(20, 0))
-        self.hands_free_button = self.button(header, "Start hands-free", self.toggle_hands_free)
-        self.hands_free_button.pack(side="right", anchor="s", padx=(0, 8), pady=(20, 0))
+        self.settings_button = self.button(header, "Settings", self.open_preferences)
+        self.settings_button.pack(side="right", anchor="s", padx=(0, 8), pady=(20, 0))
+
+        modes = tk.Frame(shell, bg=PAPER)
+        modes.pack(fill="x", pady=(0, 8))
+        self.hands_free_button = self.button(modes, "Start hands-free", self.toggle_hands_free)
+        self.hands_free_button.pack(side="left", padx=(0, 8))
+        self.wake_button = self.button(modes, "Start wake mode", self.toggle_wake_mode)
+        self.wake_button.pack(side="left")
 
         self.deck = tk.Frame(shell, bg=INK, padx=15, pady=10)
         self.deck.pack(fill="x", pady=(0, 14))
@@ -154,12 +170,14 @@ class Quack:
         state = "disabled" if self.busy or self.recording else "normal"
         for widget in (self.send, self.new_chat, self.entry):
             widget.configure(state=state)
-        self.hands_free_button.configure(
-            text="Stop hands-free" if self.hands_free_enabled else "Start hands-free",
-            state="normal" if self.audio_ready and not self.recording else "disabled",
-            background=INK if self.hands_free_enabled else WHITE,
-            foreground=WHITE if self.hands_free_enabled else INK,
-        )
+        self.settings_button.configure(state=state)
+        for widget, label, current in (
+            (self.hands_free_button, "hands-free", self.hands_free_enabled and self.wake_gate is None),
+            (self.wake_button, "wake mode", self.wake_gate is not None),
+        ):
+            widget.configure(text=f"{'Stop' if current else 'Start'} {label}",
+                             state="normal" if self.audio_ready and not self.recording else "disabled",
+                             background=INK if current else WHITE, foreground=WHITE if current else INK)
         listening = self.recording or self.hands_free_listener is not None
         fill = WHITE if listening else LIME
         if self.busy or not self.audio_ready or (self.hands_free_enabled and not listening):
@@ -173,11 +191,15 @@ class Quack:
         self.talk.create_line(42, 52, 42, 59, fill=INK, width=2)
         self.talk.create_line(36, 59, 48, 59, fill=INK, width=2)
         if self.hands_free_enabled:
-            title = "Hands-free"
+            title = ("Awake" if self.wake_gate.awake else "Sleeping") if self.wake_gate is not None else "Hands-free"
             if self.hands_free_listener is None:
                 hint = "Microphone paused"
+            elif self.wake_gate is not None and not self.wake_gate.awake:
+                hint = f'Say “{self.settings.wake_phrase}” to wake'
             elif self.hands_free_speaking:
                 hint = f"Pause for {PAUSE_SECONDS} seconds to send"
+            elif self.wake_gate is not None:
+                hint = f'Say “{self.settings.sleep_phrase}” to sleep'
             else:
                 hint = "Listening for speech"
         elif self.recording:
@@ -200,7 +222,7 @@ class Quack:
 
     def set_ready(self, message=None):
         self.busy = False
-        if self.hands_free_enabled and self.hands_free_listener is None and self.resume_timer is None:
+        if self.hands_free_enabled and not self.settings_active and self.hands_free_listener is None and self.resume_timer is None:
             self.resume_timer = self.root.after(450, self.start_hands_free_listener)
         self.status.set(message or (
             "Ready" if self.audio_ready else "Voice setup needed. Close Quack and rerun Start Quack.cmd, or type a message."
@@ -211,7 +233,7 @@ class Quack:
         self.empty = True
         self.transcript.configure(state="normal")
         self.transcript.delete("1.0", "end")
-        self.transcript.insert("end", "Use Talk, start hands-free, or type a message below.", "YOU")
+        self.transcript.insert("end", "Use Talk, choose a listening mode, or type a message below.", "YOU")
         self.transcript.configure(state="disabled")
 
     def append(self, role, text):
@@ -239,31 +261,78 @@ class Quack:
         self.notebook_window.refresh()
         self.notebook_window.window.lift()
 
+    def open_preferences(self):
+        if self.busy or self.recording:
+            return
+        self.settings_active = True
+        self.stop_hands_free_listener()
+        self.speech.close()
+        self.update_controls()
+        if self.preferences is None:
+            self.preferences = Preferences(self)
+        else:
+            self.preferences.show()
+
+    def apply_settings(self, settings):
+        save_settings(settings)
+        self.speech.close()
+        self.settings = settings
+        self.speech = Speech(settings)
+        self.chat.model = settings.chat_model
+        self.model_label.configure(text=settings.chat_model)
+        self.audio_ready = transcription_ready(settings)
+        self.voice_ready = playback_ready(settings)
+        if self.wake_gate is not None:
+            self.wake_gate = WakeGate(settings.wake_phrase, settings.sleep_phrase)
+
     def toggle_hands_free(self):
-        if self.hands_free_enabled:
-            self.hands_free_enabled = False
-            self.stop_hands_free_listener()
-            if not self.busy:
-                self.status.set("Hands-free stopped.")
+        self.toggle_automatic(wake=False)
+
+    def toggle_wake_mode(self):
+        self.toggle_automatic(wake=True)
+
+    def toggle_automatic(self, *, wake):
+        if self.hands_free_enabled and (self.wake_gate is not None) == wake:
+            self.stop_automatic()
         elif self.audio_ready and not self.recording:
+            self.stop_hands_free_listener()
+            try:
+                self.wake_gate = WakeGate(self.settings.wake_phrase, self.settings.sleep_phrase) if wake else None
+            except ValueError as error:
+                self.stop_automatic(str(error))
+                return
             self.hands_free_enabled = True
             if not self.busy:
                 self.start_hands_free_listener()
         self.update_controls()
 
+    def stop_automatic(self, message="Automatic listening stopped."):
+        self.hands_free_enabled = False
+        self.wake_gate = None
+        self.stop_hands_free_listener()
+        if not self.busy:
+            self.status.set(message)
+        self.update_controls()
+
     def start_hands_free_listener(self):
         self.resume_timer = None
-        if not self.hands_free_enabled or self.busy or self.hands_free_listener is not None:
+        if not self.hands_free_enabled or self.settings_active or self.busy or self.hands_free_listener is not None:
             return
         listener = HandsFreeListener(self.events.put)
         try:
             listener.start()
         except Exception:
             self.hands_free_enabled = False
+            self.wake_gate = None
             self.set_ready("Could not open the default microphone. Check Windows sound and microphone permissions.")
             return
         self.hands_free_listener = listener
-        self.status.set("Listening. Select Stop hands-free or press Esc to turn off the microphone.")
+        if self.wake_gate is None:
+            self.status.set("Listening. Select Stop hands-free or press Esc to turn off the microphone.")
+        elif self.wake_gate.awake:
+            self.status.set(f'Awake. Say “{self.settings.sleep_phrase}” on its own to sleep.')
+        else:
+            self.status.set(f'Sleeping. Say “{self.settings.wake_phrase}” to start a conversation.')
         self.update_controls()
 
     def stop_hands_free_listener(self):
@@ -344,7 +413,7 @@ class Quack:
 
     def cancel_capture(self, _event=None):
         if self.hands_free_enabled:
-            self.toggle_hands_free()
+            self.stop_automatic()
         elif self.recording:
             self.release_capture()
             try:
@@ -361,18 +430,26 @@ class Quack:
             self.start_turn(text=text)
         return "break"
 
-    def start_turn(self, *, text=None, audio=None):
+    def start_turn(self, *, text=None, audio=None, wake_gate=None):
         self.busy = True
         self.stop_hands_free_listener()
-        self.status.set("Transcribing…" if audio else "Reading message…")
+        self.status.set("Checking wake phrase…" if wake_gate is not None and not wake_gate.awake
+                        else "Transcribing…" if audio else "Reading message…")
         self.update_controls()
-        speak = self.audio_ready and self.speak_enabled.get()
-        threading.Thread(target=self.run_turn, args=(text, audio, speak), daemon=True).start()
+        speak = self.voice_ready and self.speak_enabled.get()
+        threading.Thread(target=self.run_turn, args=(text, audio, speak, wake_gate), daemon=True).start()
 
-    def run_turn(self, text, audio, speak):
+    def run_turn(self, text, audio, speak, wake_gate=None):
         try:
             if audio is not None:
-                text = self.speech.transcribe(audio)
+                if wake_gate is not None:
+                    phrase = self.settings.sleep_phrase if wake_gate.awake else self.settings.wake_phrase
+                    text = self.speech.transcribe(audio, hotwords=phrase)
+                else:
+                    text = self.speech.transcribe(audio)
+                if wake_gate is not None:
+                    self.events.put(("wake_text", (wake_gate, text)))
+                    return
                 if not text:
                     self.events.put(("ready", "No speech detected. Watch the input bars while speaking and try again."))
                     return
@@ -381,7 +458,7 @@ class Quack:
             self.events.put(("YOU", text))
             answer = self.notebook.reply(text)
             if answer is None:
-                self.events.put(("status", "Waiting for Granite…"))
+                self.events.put(("status", f"Waiting for {self.chat.model}…"))
                 answer = self.chat.reply(text)
                 self.events.put(("QUACK", answer))
             else:
@@ -398,6 +475,20 @@ class Quack:
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
         self.events.put(("ready", None))
 
+    def handle_wake_text(self, gate, text):
+        if gate is not self.wake_gate or not text:
+            self.set_ready()
+            return
+        change, message = gate.hear(text)
+        if message:
+            self.start_turn(text=message)
+        elif change == "wake":
+            self.set_ready("Awake. Go ahead.")
+        elif change == "sleep":
+            self.set_ready("Sleeping.")
+        else:
+            self.set_ready()
+
     def poll(self):
         if self.recording or self.hands_free_listener is not None:
             self.draw_meter()
@@ -410,6 +501,8 @@ class Quack:
                 self.status.set(value)
             elif event == "ready":
                 self.set_ready(value)
+            elif event == "wake_text":
+                self.handle_wake_text(*value)
             elif event == "notebook_reply":
                 self.append("QUACK", value)
                 if self.notebook_window is not None and self.notebook_window.window.winfo_exists():
@@ -419,12 +512,12 @@ class Quack:
                 if listener is not self.hands_free_listener:
                     continue
                 if event == "hands_free_turn":
-                    self.start_turn(audio=result)
+                    self.start_turn(audio=result, wake_gate=self.wake_gate)
                 elif event == "hands_free_speech":
                     self.hands_free_speaking = True
                     self.update_controls()
                 else:
-                    self.toggle_hands_free()
+                    self.stop_automatic()
                     self.append("NOTICE", result)
                     self.status.set("Hands-free detection stopped. You can still use Talk.")
             else:
@@ -439,8 +532,11 @@ class Quack:
             try:
                 self.microphone.close()
             finally:
-                self.chat.close()
-                self.root.destroy()
+                try:
+                    self.speech.close()
+                finally:
+                    self.chat.close()
+                    self.root.destroy()
 
 
 class NotebookWindow:

@@ -1,10 +1,14 @@
 import io
+import os
 import wave
 import winsound
 from array import array
 from importlib.util import find_spec
 from pathlib import Path
 
+from quack_config import DEFAULT_PIPER_VOICE, PIPER_ENGINE, Settings
+from quack_models import piper_voices, qwen_downloaded, qwen_runtime_ready, whisper_path
+from quack_qwen import QwenVoice
 
 PROJECT = Path(__file__).resolve().parent
 MODEL_DIR = PROJECT / "models"
@@ -15,12 +19,31 @@ VOICE_PATH = MODEL_DIR / "en" / "en_US" / "lessac" / "low" / VOICE_NAME
 
 
 def audio_is_ready():
-    return (
-        all(find_spec(name) is not None for name in ("sounddevice", "faster_whisper", "piper"))
-        and all((WHISPER_DIR / name).is_file() for name in WHISPER_FILES)
-        and VOICE_PATH.is_file()
-        and VOICE_PATH.with_suffix(".onnx.json").is_file()
-    )
+    settings = Settings()
+    return transcription_ready(settings) and playback_ready(settings)
+
+
+def _recognizer_path(model):
+    if model == "tiny.en" and all((WHISPER_DIR / name).is_file() for name in WHISPER_FILES):
+        return WHISPER_DIR
+    return whisper_path(model)
+
+
+def _piper_path(voice):
+    if voice == DEFAULT_PIPER_VOICE and VOICE_PATH.is_file() and VOICE_PATH.with_suffix(".onnx.json").is_file():
+        return VOICE_PATH
+    return piper_voices().get(voice)
+
+
+def transcription_ready(settings):
+    return (all(find_spec(name) is not None for name in ("sounddevice", "faster_whisper"))
+            and _recognizer_path(settings.whisper_model) is not None)
+
+
+def playback_ready(settings):
+    if settings.speech_engine == PIPER_ENGINE:
+        return find_spec("piper") is not None and _piper_path(settings.piper_voice) is not None
+    return qwen_runtime_ready(settings.qwen_device) and qwen_downloaded(settings.speech_engine)
 
 
 def pcm_to_wav(samples, rate):
@@ -88,11 +111,13 @@ class Microphone:
 
 
 class Speech:
-    def __init__(self):
+    def __init__(self, settings=None):
+        self.settings = settings or Settings()
         self.recognizer = None
         self.voice = None
+        self.qwen = None
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, *, hotwords=None):
         from faster_whisper.audio import decode_audio
 
         samples = decode_audio(audio, sampling_rate=16000)
@@ -106,21 +131,34 @@ class Speech:
         if self.recognizer is None:
             from faster_whisper import WhisperModel
 
+            path = _recognizer_path(self.settings.whisper_model)
+            if path is None:
+                raise RuntimeError("Download the selected Whisper model in Settings first.")
+            cuda = self.settings.whisper_device == "CUDA"
             self.recognizer = WhisperModel(
-                str(WHISPER_DIR), device="cpu", compute_type="int8",
-                cpu_threads=4, local_files_only=True,
+                str(path), device="cuda" if cuda else "cpu", compute_type="float16" if cuda else "int8",
+                cpu_threads=min(8, os.cpu_count() or 1), local_files_only=True,
             )
         segments, _ = self.recognizer.transcribe(
             samples, language="en", beam_size=1,
-            condition_on_previous_text=False,
+            condition_on_previous_text=False, hotwords=hotwords,
         )
         return " ".join(part.text.strip() for part in segments if part.text.strip())
 
     def to_wav(self, text):
+        if self.settings.speech_engine != PIPER_ENGINE:
+            if self.qwen is None:
+                if not playback_ready(self.settings):
+                    raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
+                self.qwen = QwenVoice(self.settings)
+            return self.qwen.to_wav(text)
         if self.voice is None:
             from piper import PiperVoice
 
-            self.voice = PiperVoice.load(VOICE_PATH)
+            path = _piper_path(self.settings.piper_voice)
+            if path is None:
+                raise RuntimeError("Download the selected Piper voice in Settings first.")
+            self.voice = PiperVoice.load(path)
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
             self.voice.synthesize_wav(text, wav)
@@ -128,3 +166,8 @@ class Speech:
 
     def say(self, text):
         winsound.PlaySound(self.to_wav(text), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+
+    def close(self):
+        if self.qwen is not None:
+            voice, self.qwen = self.qwen, None
+            voice.close()

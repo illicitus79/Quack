@@ -54,21 +54,33 @@ def _trim_reply_trailer(text, keep_recap):
 def _sentence_ends(text, start=0):
     for match in SENTENCE_END.finditer(text, start):
         sentence = text[start:match.end()].strip()
-        if ABBREVIATION.search(sentence) or re.fullmatch(r"\d+\.", sentence):
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_prefix = text[line_start:match.end()].strip()
+        if ABBREVIATION.search(sentence) or re.fullmatch(r"\d+\.", sentence) or re.fullmatch(r"\d+\.", line_prefix):
             continue
         start = match.end()
         yield start
 
 
+def split_sentences(text):
+    start = 0
+    for end in _sentence_ends(text):
+        yield text[start:end].strip()
+        start = end
+    if remaining := text[start:].strip():
+        yield remaining
+
+
 class ReplyStream:
-    def __init__(self, on_sentence, *, keep_recap=False):
+    def __init__(self, on_sentence=None, *, on_text=None, keep_recap=False):
         self.on_sentence = on_sentence
+        self.on_text = on_text
         self.keep_recap = keep_recap
         self.text = ""
         self.sentence_end = 0
 
     @property
-    def spoken(self):
+    def completed(self):
         return self.text[:self.sentence_end].strip()
 
     def feed(self, chunk):
@@ -76,14 +88,18 @@ class ReplyStream:
         for end in _sentence_ends(self.text, self.sentence_end):
             if end == len(self.text):
                 break  # The next chunk can still turn this period into a decimal or an abbreviation.
-            self.on_sentence(self.text[self.sentence_end:end].strip())
+            sentence = self.text[self.sentence_end:end].strip()
             self.sentence_end = end
+            if self.on_text is not None:
+                self.on_text(self.completed)
+            if self.on_sentence is not None:
+                self.on_sentence(sentence)
         return stopped_at_trailer
 
     def finish(self, answer):
-        remaining = answer.removeprefix(self.spoken).strip()
-        if remaining:
-            self.on_sentence(remaining)
+        if self.on_sentence is not None:
+            for sentence in split_sentences(answer.removeprefix(self.completed)):
+                self.on_sentence(sentence)
 
 
 class OllamaChat:
@@ -208,26 +224,28 @@ class OllamaChat:
         topic = " ".join(topic.split())
         return topic if 0 < len(topic) <= 60 else None
 
-    def reply(self, text, *, on_sentence=None, cancelled=None):
+    def reply(self, text, *, on_sentence=None, on_text=None, cancelled=None):
         if cancelled is not None and cancelled.is_set():
             return None
         self.ensure_server()
         user = {"role": "user", "content": text}
         prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
         messages = [{"role": "system", "content": prompt}, *self.history, user]
-        stream = ReplyStream(on_sentence, keep_recap=bool(RECAP_REQUEST.search(text))) if on_sentence is not None else None
+        stream = None
+        if on_sentence is not None or on_text is not None:
+            stream = ReplyStream(on_sentence, on_text=on_text, keep_recap=bool(RECAP_REQUEST.search(text)))
         try:
             answer, hit_limit = self._request_reply(messages, stream=stream, cancelled=cancelled)
         except RuntimeError:
             if cancelled is not None and cancelled.is_set():
                 return None
-            if stream is None or not stream.spoken:
+            if stream is None or not stream.completed:
                 raise
-            answer = f"{stream.spoken}\n\nOllama stopped before the reply was finished."
+            answer = f"{stream.completed}\n\nOllama stopped before the reply was finished."
         else:
-            if hit_limit and stream is not None and stream.spoken:
+            if hit_limit and stream is not None and stream.completed:
                 stream.feed(" ")
-                answer = f"{stream.spoken}\n\n{REPLY_LIMIT_NOTICE}"
+                answer = f"{stream.completed}\n\n{REPLY_LIMIT_NOTICE}"
             elif hit_limit:
                 answer = self._recover_reply(messages, answer)
         if cancelled is not None and cancelled.is_set():

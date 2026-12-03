@@ -46,13 +46,14 @@ class QwenVoice:
             process.stdout.close()
             answers.put(None)
 
-    def to_wav(self, text):
+    def to_wav(self, text, *, context="", previous="", slower=False):
         process = self.process
         if process is None or process.poll() is not None:
             process, answers = self._start()
         else:
             answers = self.answers
-        request = {"text": text, "speaker": self.settings.qwen_speaker, "instruct": self.settings.voice_instruction()}
+        instruction = self.settings.voice_instruction(text, context=context, previous=previous, slower=slower)
+        request = {"text": text, "speaker": self.settings.qwen_speaker, "instruct": instruction}
         try:
             process.stdin.write(json.dumps(request) + "\n")
             process.stdin.flush()

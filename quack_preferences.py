@@ -7,7 +7,8 @@ from functools import partial
 from tkinter import ttk
 
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
-from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, STYLES, Settings
+from quack_chat import split_sentences
+from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, VOICE_STYLES, Settings
 from quack_models import (
     PIPER_VOICES, WHISPER_MODELS, download_piper, download_qwen, download_whisper,
     install_qwen_runtime, piper_choices, piper_voices, qwen_downloaded, qwen_runtime_ready,
@@ -25,6 +26,7 @@ SETUP_OPTIONS = {
     "setup_write_log": "Write a local setup log",
     "setup_test_microphone": "Enable the microphone test",
     "setup_preview_voice": "Enable voice previews",
+    "live_reply_text": "Show reply text sentence by sentence",
 }
 
 
@@ -149,7 +151,7 @@ class Preferences:
         self.qwen_panel.grid(row=3, column=0, columnspan=2, sticky="ew")
         self.combo(self.qwen_panel, 0, "Qwen speaker", "qwen_speaker", SPEAKERS)
         self.combo(self.qwen_panel, 1, "Qwen device", "qwen_device", ("CPU", "CUDA"))
-        self.style_menu = self.combo(self.qwen_panel, 2, "Voice style", "style", tuple(STYLES))
+        self.style_menu = self.combo(self.qwen_panel, 2, "Voice style", "style", VOICE_STYLES)
         self.style_entry = self.entry(self.qwen_panel, 3, "Custom instruction", "custom_style")
         self.runtime_button, self.qwen_button = self.actions(
             self.qwen_panel, 4, ("Install runtime", self.install_runtime), ("Download model", self.download_selected_qwen),
@@ -449,11 +451,18 @@ class Preferences:
         def task(report):
             speech = Speech(settings)
             text = "Hi, I'm Quack. Glad you're here. This is how my voice sounds."
+            sentences = (text,)
+            if settings.automatic_expression:
+                sentences = split_sentences("That's wonderful news! You worked hard for this.")
             try:
-                wav = speech.to_wav(text)
-                if not playback.stopped.is_set():
+                previous = ""
+                for sentence in sentences:
+                    if playback.stopped.is_set():
+                        break
+                    wav = speech.to_wav(sentence, previous=previous)
                     report("Playing the voice preview…")
-                    playback.play(wav, text)
+                    playback.play(wav, sentence)
+                    previous = sentence
                 return "Voice preview stopped." if playback.stopped.is_set() else "Voice preview complete."
             finally:
                 playback.finish()

@@ -8,8 +8,9 @@ import tkinter as tk
 from tkinter import font, messagebox, simpledialog
 
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
-from quack_chat import OllamaChat
+from quack_chat import OllamaChat, split_sentences
 from quack_config import load_settings, save_settings
+from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
 from quack_hands_free import PAUSE_SECONDS, HandsFreeListener
 from quack_notebook import Notebook
@@ -56,6 +57,8 @@ class Quack:
         self.busy = False
         self.phase = ""
         self.empty = True
+        self.live_reply = False
+        self.last_reply = ""
         self.closed = threading.Event()
         self.build()
         self.set_ready()
@@ -330,6 +333,7 @@ class Quack:
             self.meter.itemconfigure(bar, fill=LIVE if index < bars else DECK_EDGE)
 
     def set_ready(self, message=None):
+        self.finish_live_reply()
         self.stop_reply_listener()
         self.reply_playback = None
         self.busy = False
@@ -348,22 +352,59 @@ class Quack:
         self.transcript.insert("end", "Start with your voice or type a message below.", "EMPTY")
         self.transcript.configure(state="disabled")
 
-    def append(self, role, text):
+    def append(self, role, text, *, streaming=False):
         self.transcript.configure(state="normal")
         if self.empty:
             self.transcript.delete("1.0", "end")
             self.empty = False
-        if role == "NOTICE":
-            self.transcript.insert("end", text + "\n\n", role)
-        else:
+        if role != "NOTICE":
             self.transcript.insert("end", role + "\n", role)
-            self.transcript.insert("end", text + "\n\n", "REPLY")
+        tag = "NOTICE" if role == "NOTICE" else "REPLY"
+        if streaming:
+            self.transcript.mark_set("reply_start", "end-1c")
+            self.transcript.mark_gravity("reply_start", "left")
+        self.transcript.insert("end", text, tag)
+        if streaming:
+            self.transcript.mark_set("reply_end", "end-1c")
+            self.transcript.mark_gravity("reply_end", "left")
+            self.live_reply = True
+        self.transcript.insert("end", "\n\n", tag)
         self.transcript.configure(state="disabled")
         self.transcript.see("end")
+
+    def show_reply(self, text, *, final=False):
+        if not self.live_reply:
+            self.append("QUACK", text, streaming=not final)
+        else:
+            transcript = self.transcript
+            follow_tail = transcript.yview()[1] >= 0.999
+            previous = transcript.get("reply_start", "reply_end")
+            if text != previous:
+                transcript.configure(state="normal")
+                transcript.mark_gravity("reply_end", "right")
+                if text.startswith(previous):
+                    transcript.insert("reply_end", text[len(previous):], "REPLY")
+                else:
+                    transcript.delete("reply_start", "reply_end")
+                    transcript.insert("reply_end", text, "REPLY")
+                transcript.mark_gravity("reply_end", "left")
+                transcript.configure(state="disabled")
+                if follow_tail:
+                    transcript.see("end")
+        if final:
+            self.last_reply = text
+            self.finish_live_reply()
+
+    def finish_live_reply(self):
+        if self.live_reply:
+            self.transcript.mark_unset("reply_start", "reply_end")
+            self.live_reply = False
 
     def clear_chat(self):
         self.stop_hands_free_listener()
         self.chat.clear()
+        self.last_reply = ""
+        self.finish_live_reply()
         self.show_empty()
         self.set_ready()
 
@@ -607,14 +648,24 @@ class Quack:
             if self.closed.is_set():
                 return
             self.events.put(("YOU", text))
-            answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic)
-            if answer is None:
-                self.events.put(("phase", "Thinking"))
-                self.reply_to_chat(text, playback)
-            else:
-                self.events.put(("notebook_reply", answer))
-                if playback is not None:
+            if playback is not None and self.settings.automatic_expression and wants_slower_repeat(text):
+                if self.last_reply:
+                    self.events.put(("NOTICE", "Repeating the previous reply more slowly."))
+                    self.play_reply(split_sentences(self.last_reply), playback, slower=True)
+                else:
+                    answer = "There's no reply to repeat yet."
+                    self.events.put(("QUACK", answer))
                     self.play_reply((answer,), playback)
+            else:
+                answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic)
+                if answer is None:
+                    self.events.put(("phase", "Thinking"))
+                    self.reply_to_chat(text, playback)
+                else:
+                    self.events.put(("notebook_reply", answer))
+                    if playback is not None:
+                        sentences = split_sentences(answer) if self.settings.automatic_expression else (answer,)
+                        self.play_reply(sentences, playback, context=text)
         except Exception as error:
             self.events.put(("NOTICE", str(error)))
             self.events.put(("ready", "Try again or type a message."))
@@ -626,17 +677,21 @@ class Quack:
         self.events.put(("ready", "Reply stopped. Ask again when you’re ready." if stopped else None))
 
     def reply_to_chat(self, text, playback):
+        on_text = None
+        if self.settings.live_reply_text:
+            on_text = lambda reply: self.events.put(("reply_text", reply))
         if playback is None:
-            self.events.put(("QUACK", self.chat.reply(text)))
+            self.events.put(("QUACK", self.chat.reply(text, on_text=on_text)))
             return
         sentences = queue.Queue()
         history = self.chat.history[:]
         speaker = threading.Thread(
-            target=self.play_reply, args=(iter(sentences.get, None), playback), kwargs={"prepare": True}, daemon=True,
+            target=self.play_reply, args=(iter(sentences.get, None), playback),
+            kwargs={"prepare": True, "context": text}, daemon=True,
         )
         speaker.start()
         try:
-            answer = self.chat.reply(text, on_sentence=sentences.put, cancelled=playback.stopped)
+            answer = self.chat.reply(text, on_sentence=sentences.put, on_text=on_text, cancelled=playback.stopped)
             if answer is not None and not playback.stopped.is_set():
                 self.events.put(("QUACK", answer))
         finally:
@@ -646,20 +701,22 @@ class Quack:
             if playback.stopped.is_set():
                 self.chat.history = history
 
-    def play_reply(self, sentences, playback, *, prepare=False):
+    def play_reply(self, sentences, playback, *, prepare=False, context="", slower=False):
         try:
             if prepare and not self.closed.is_set():
                 self.speech.prepare_playback()
+            previous = ""
             for sentence in sentences:
                 if self.closed.is_set() or not playback.wait_to_play():
                     return
-                wav = self.speech.to_wav(sentence)
+                wav = self.speech.to_wav(sentence, context=context, previous=previous, slower=slower)
                 if self.closed.is_set() or playback.stopped.is_set():
                     return
                 if not playback.started.is_set():
                     playback.started.set()
                     self.events.put(("reply_started", playback))
                 playback.play(wav, sentence)
+                previous = sentence
         except Exception as error:
             if not playback.stopped.is_set():
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
@@ -787,8 +844,12 @@ class Quack:
                     self.stop_reply_listener()
                     self.status.set(f"Voice reply controls are unavailable. {error}")
                     self.update_controls()
+            elif event == "reply_text":
+                self.show_reply(value)
+            elif event == "QUACK":
+                self.show_reply(value, final=True)
             elif event == "notebook_reply":
-                self.append("QUACK", value)
+                self.show_reply(value, final=True)
                 if self.notebook_window is not None and self.notebook_window.window.winfo_exists():
                     self.notebook_window.refresh()
             elif event == "reminders_due":

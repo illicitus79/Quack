@@ -17,6 +17,7 @@ QWEN_MODELS = {
     "Qwen3-TTS 1.7B CustomVoice": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
 }
 EXPRESSIVE_ENGINE = "Qwen3-TTS 1.7B CustomVoice"
+AUTOMATIC_STYLE = "Automatic"
 PIPER_ENGINE = "Piper"
 SPEECH_ENGINES = (PIPER_ENGINE, *QWEN_MODELS)
 SPEAKERS = ("Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ono_Anna", "Sohee")
@@ -29,6 +30,7 @@ STYLES = {
     "Concerned": "Speak with gentle concern and compassion, without sounding alarmed.",
     "Custom": "",
 }
+VOICE_STYLES = (*STYLES, AUTOMATIC_STYLE)
 
 
 @dataclass(frozen=True)
@@ -51,11 +53,24 @@ class Settings:
     setup_write_log: bool = True
     setup_test_microphone: bool = True
     setup_preview_voice: bool = True
+    live_reply_text: bool = True
 
-    def voice_instruction(self):
+    @property
+    def automatic_expression(self):
+        return self.speech_engine == EXPRESSIVE_ENGINE and self.style == AUTOMATIC_STYLE
+
+    def voice_instruction(self, text="", *, context="", previous="", slower=False):
         if self.speech_engine != EXPRESSIVE_ENGINE:
             return None
-        return (self.custom_style if self.style == "Custom" else STYLES[self.style]) or None
+        style = self.style
+        if self.automatic_expression:
+            from quack_expression import sentence_tone
+
+            style = sentence_tone(text, context=context, previous=previous)
+        instruction = self.custom_style if style == "Custom" else STYLES[style]
+        if slower:
+            instruction = f"{instruction} Speak more slowly, with a short pause at natural phrase boundaries.".strip()
+        return instruction or None
 
 
 def load_settings(path=None):
@@ -74,7 +89,7 @@ def load_settings(path=None):
     if not 1 <= settings.get("awake_music_volume", Settings.awake_music_volume) <= MAX_AWAKE_MUSIC_VOLUME:
         settings.pop("awake_music_volume", None)
     for key, choices in {
-        "speech_engine": SPEECH_ENGINES, "qwen_speaker": SPEAKERS, "style": STYLES,
+        "speech_engine": SPEECH_ENGINES, "qwen_speaker": SPEAKERS, "style": VOICE_STYLES,
         "whisper_device": ("CPU", "CUDA"), "qwen_device": ("CPU", "CUDA"),
     }.items():
         if settings.get(key) not in choices:

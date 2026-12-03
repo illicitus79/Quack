@@ -147,13 +147,13 @@ class Speech:
             )
             return " ".join(part.text.strip() for part in segments if part.text.strip())
 
-    def to_wav(self, text):
+    def to_wav(self, text, *, context="", previous="", slower=False):
         if self.settings.speech_engine != PIPER_ENGINE:
             if self.qwen is None:
                 if not playback_ready(self.settings):
                     raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
                 self.qwen = QwenVoice(self.settings)
-            return self.qwen.to_wav(text)
+            return self.qwen.to_wav(text, context=context, previous=previous, slower=slower)
         self.prepare_playback()
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:

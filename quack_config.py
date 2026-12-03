@@ -10,6 +10,7 @@ MODEL_DIR = PROJECT / "models"
 SETTINGS_PATH = PROJECT / "data" / "settings.json"
 DEFAULT_CHAT_MODEL = "granite3.1-moe:3b"
 DEFAULT_PIPER_VOICE = "en_US-lessac-low"
+MAX_AWAKE_MUSIC_VOLUME = 5
 WHISPER_MODELS = ("tiny.en", "base.en", "small.en", "medium.en", "large-v3-turbo", "large-v3")
 QWEN_MODELS = {
     "Qwen3-TTS 0.6B CustomVoice": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
@@ -34,6 +35,8 @@ STYLES = {
 class Settings:
     wake_phrase: str = "Hey Quack"
     sleep_phrase: str = "Go to sleep"
+    awake_music: bool = False
+    awake_music_volume: int = 2
     chat_model: str = DEFAULT_CHAT_MODEL
     whisper_model: str = "tiny.en"
     whisper_device: str = "CPU"
@@ -58,8 +61,13 @@ def load_settings(path=None):
             return Settings()
     except (OSError, ValueError):
         return Settings()
-    allowed = {field.name for field in fields(Settings)}
-    settings = {key: value for key, value in values.items() if key in allowed and isinstance(value, str)}
+    settings = {
+        field.name: values[field.name]
+        for field in fields(Settings)
+        if type(values.get(field.name)) is type(field.default)
+    }
+    if not 1 <= settings.get("awake_music_volume", Settings.awake_music_volume) <= MAX_AWAKE_MUSIC_VOLUME:
+        settings.pop("awake_music_volume", None)
     for key, choices in {
         "speech_engine": SPEECH_ENGINES, "qwen_speaker": SPEAKERS, "style": STYLES,
         "whisper_device": ("CPU", "CUDA"), "qwen_device": ("CPU", "CUDA"),

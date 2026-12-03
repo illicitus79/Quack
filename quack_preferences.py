@@ -5,26 +5,26 @@ from dataclasses import fields
 from tkinter import ttk
 
 from quack_audio import playback_ready, transcription_ready
-from quack_config import EXPRESSIVE_ENGINE, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, STYLES, Settings
+from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, STYLES, Settings
 from quack_models import (
     PIPER_VOICES, WHISPER_MODELS, download_piper, download_qwen, download_whisper,
     install_qwen_runtime, piper_choices, piper_voices, qwen_downloaded, qwen_runtime_ready,
     whisper_choices, whisper_path,
 )
+from quack_theme import BODY, INK, LIGHT_ACCENT, MUTED, PAPER, SOFT
 from quack_wake import WakeGate
-
-
-PAPER = "#f5f1e7"
-INK = "#153127"
-MUTED = "#456255"
-BODY = ("Bahnschrift", 11)
 
 
 class Preferences:
     def __init__(self, owner):
         self.owner = owner
         original = owner.settings
-        self.vars = {field.name: tk.StringVar(owner.root, getattr(original, field.name)) for field in fields(Settings)}
+        self.vars = {
+            field.name: tk.StringVar(owner.root, getattr(original, field.name))
+            for field in fields(Settings) if isinstance(field.default, str)
+        }
+        self.music_enabled = tk.BooleanVar(owner.root, original.awake_music)
+        self.music_volume = tk.IntVar(owner.root, original.awake_music_volume)
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=14)
         self.window.title("Quack · Settings")
         self.window.geometry("650x580")
@@ -48,6 +48,19 @@ class Preferences:
         self.entry(listening, 0, "Wake phrase", "wake_phrase")
         self.entry(listening, 1, "Sleep phrase", "sleep_phrase")
         self.note(listening, 2, "Wake mode waits for your wake phrase at the start of an utterance. Once awake, say the sleep phrase on its own. A pause sends each turn.")
+        ttk.Separator(listening).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 12))
+        tk.Checkbutton(
+            listening, text="Play quiet music while awake", variable=self.music_enabled, command=self.sync,
+            bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY, anchor="w",
+        ).grid(row=4, column=0, columnspan=2, sticky="w")
+        self.label(listening, 5, "Music volume (%)")
+        self.music_scale = tk.Scale(
+            listening, from_=1, to=MAX_AWAKE_MUSIC_VOLUME, orient="horizontal", resolution=1,
+            variable=self.music_volume, length=180, bg=PAPER, fg=INK, font=BODY,
+            troughcolor=SOFT, activebackground=LIGHT_ACCENT, highlightbackground=PAPER,
+        )
+        self.music_scale.grid(row=5, column=1, sticky="w")
+        self.note(listening, 6, "Music plays between turns and pauses when you speak or Quack replies.")
 
         models = self.tab(tabs, "Assistant & microphone")
         self.chat_menu = self.combo(models, 0, "Ollama assistant", "chat_model", (self.vars["chat_model"].get(),))
@@ -122,10 +135,14 @@ class Preferences:
         return label
 
     def draft(self):
-        return Settings(**{key: var.get().strip() for key, var in self.vars.items()})
+        return Settings(
+            **{key: var.get().strip() for key, var in self.vars.items()},
+            awake_music=self.music_enabled.get(), awake_music_volume=self.music_volume.get(),
+        )
 
     def sync(self):
         settings = self.draft()
+        self.music_scale.configure(state="normal" if settings.awake_music else "disabled")
         whisper_present = whisper_path(settings.whisper_model) is not None
         self.whisper_status.configure(text="Transcription model installed." if whisper_present else "This transcription model needs a download.")
         self.whisper_button.configure(state="normal" if not self.working and not whisper_present and settings.whisper_model in WHISPER_MODELS else "disabled")

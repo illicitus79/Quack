@@ -26,13 +26,17 @@ Quack is a local voice assistant for Windows. Talk to an Ollama model, hear its 
    ```
 
 3. Double-click **Start Quack.cmd**. The first launch needs an internet connection to install the Python speech dependencies and download the Whisper model and Piper voice.
-4. Choose **Start hands-free**, speak, and pause to send your turn. Choose **Stop hands-free** or press **Esc** to stop listening.
+4. Choose **Hands-free**, speak, and pause to send your turn. Choose **Manual** or press **Esc** to stop automatic listening.
 
 Quack connects to Ollama at `http://127.0.0.1:11434`. If Ollama is closed, Quack starts a local server for the session.
 
 ## Wake and sleep
 
-Select **Start wake mode**. The app starts in **Sleeping** and checks spoken phrases locally. Say **“Hey Quack”** to wake it, or say **“Hey Quack, what time is it?”** as one turn. While awake, speak normally and pause to send each turn. Say **“Go to sleep”** on its own to return to **Sleeping**. Use **Stop wake mode** or **Esc** to switch off the listening mode. The two phrases are editable in **Settings → Wake & sleep**.
+Select **Wake mode**. Quack shows **Asleep** and checks spoken phrases locally. Say **“Hey Quack”** to wake it, or say **“Hey Quack, what time is it?”** as one turn. While awake, speak normally and pause to send each turn. Say **“Go to sleep”** on its own to return to **Asleep**. Use **Manual** or **Esc** to stop automatic listening. The two phrases are editable in **Settings → Wake & sleep**.
+
+The microphone indicator shows when the mic is on, off, or paused between turns. In wake mode, **Asleep** means Quack is listening for the wake phrase.
+
+Quack plays a short rising chime when it wakes and a falling chime when it goes to sleep. Enable **Play quiet music while awake** under **Settings → Wake & sleep** for a soft ambient loop between turns. The music defaults to off. Its separate volume control ranges from 1% to 5%, with 2% selected initially. Spoken replies use their normal volume.
 
 While sleeping, Quack keeps the microphone active to detect your wake phrase. Other speech is dropped after local recognition before it reaches the conversation, notebook, or Ollama. This mode uses Whisper to recognize the words at the start of an utterance, so a short pause is needed to finish checking the wake phrase. Quack opens in manual mode each time.
 
@@ -52,6 +56,10 @@ Say or type any of these in the main window.
 | Action | Example |
 | --- | --- |
 | Save a note | “Take a note that the bins go out on Tuesday.” |
+| Save a note under a topic | “Save a note under Travel: Pack a charger.” |
+| List all notes by topic | “Show all my notes by topic.” |
+| Read notes in a topic | “Show my notes under Travel.” |
+| List saved topics | “Show my note topics.” |
 | Search notes | “Find my notes about the bins.” |
 | Read a note | “Read my latest note.” |
 | Create a named list | “Create a list called weekend errands.” |
@@ -59,7 +67,9 @@ Say or type any of these in the main window.
 | Read a list | “What’s on my weekend errands list?” |
 | Find saved lists | “Show my lists.” |
 
-Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. The **Notes & lists** window shows all saved notes and list items.
+Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. The **Notes & lists** window groups all notes by topic.
+
+Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items.
 
 ## Local data
 

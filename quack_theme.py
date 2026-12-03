@@ -1,0 +1,19 @@
+PAPER = "#eeeee5"
+WHITE = "#fffef9"
+INK = "#1a3129"
+MUTED = "#53645c"
+BORDER = "#d3dacf"
+SOFT = "#e4eade"
+LIGHT_ACCENT = "#e4f49f"
+DECK = "#182e28"
+DECK_EDGE = "#345047"
+DECK_TEXT = "#f8f8ea"
+DECK_MUTED = "#c1d3c7"
+REST = "#adbbb1"
+SLEEP = "#c5d6ff"
+LIVE = "#bfeac3"
+PAUSED = "#ffd594"
+
+BODY = ("Bahnschrift", 11)
+LABEL = ("Consolas", 10)
+DISPLAY = ("Georgia", 22)

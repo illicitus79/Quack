@@ -18,7 +18,8 @@ SYSTEM_PROMPT = (
     "You are Quack, a friendly voice assistant. "
     "You have no access to saved data. Never claim that you saved, changed, deleted, or retrieved anything. "
     "Answer the user's question directly in plain spoken English, usually in one to three short sentences. "
-    "Give more detail when requested. Use complete sentences and finish once the answer is complete."
+    "Give more detail when requested. Cover each point once in complete sentences. "
+    "End after the last new point. Include a recap only when the user asks for one."
 )
 NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
 NOTEBOOK_HELP = " For help finding saved notes or lists, direct the user to Notes & lists in Quack."
@@ -208,7 +209,10 @@ class OllamaChat:
         payload = {
             "model": self.model, "messages": messages, "stream": stream is not None,
             "keep_alive": "5m",
-            "options": {"num_ctx": 2048, "num_predict": CHAT_REPLY_TOKENS},
+            "options": {
+                "num_ctx": 2048, "num_predict": CHAT_REPLY_TOKENS,
+                "repeat_last_n": 192, "repeat_penalty": 1.1,
+            },
         }
         if compact:
             payload["think"] = False

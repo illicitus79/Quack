@@ -152,17 +152,21 @@ class Speech:
                     raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
                 self.qwen = QwenVoice(self.settings)
             return self.qwen.to_wav(text)
-        if self.voice is None:
-            from piper import PiperVoice
-
-            path = _piper_path(self.settings.piper_voice)
-            if path is None:
-                raise RuntimeError("Download the selected Piper voice in Settings first.")
-            self.voice = PiperVoice.load(path)
+        self.prepare_playback()
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
             self.voice.synthesize_wav(text, wav)
         return buffer.getvalue()
+
+    def prepare_playback(self):
+        if self.settings.speech_engine != PIPER_ENGINE or self.voice is not None:
+            return
+        from piper import PiperVoice
+
+        path = _piper_path(self.settings.piper_voice)
+        if path is None:
+            raise RuntimeError("Download the selected Piper voice in Settings first.")
+        self.voice = PiperVoice.load(path)
 
     def say(self, text):
         winsound.PlaySound(self.to_wav(text), winsound.SND_MEMORY | winsound.SND_NODEFAULT)

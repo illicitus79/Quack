@@ -5,6 +5,7 @@ Quack is a local voice assistant for Windows. Talk to an Ollama model, hear its 
 ## Features
 
 - **Hands-free chat.** A pause of about two seconds ends your turn. Quack pauses the microphone while preparing and speaking its reply, then resumes listening.
+- **Spoken replies.** With **Speak replies** on, Quack starts reading completed sentences while Ollama generates the rest.
 - **Wake mode.** Say a wake phrase to begin a hands-free conversation and a sleep phrase to return to waiting for the next wake phrase.
 - **Push-to-talk and typed chat.** Click Talk twice to start and send, hold and release it, or type a message. Spoken replies can be switched off.
 - **Persistent notes and lists.** Save, find, and read entries by voice or text. Browse them in the **Notes & lists** window.
@@ -64,12 +65,15 @@ Say or type any of these in the main window.
 | Read a note | “Read my latest note.” |
 | Create a named list | “Create a list called weekend errands.” |
 | Add a list item | “Add stamps to my weekend errands list.” |
+| Check off an item | “Check off stamps on my weekend errands list.” |
+| Reopen an item | “Uncheck stamps on my weekend errands list.” |
+| Read unchecked items | “What’s left on my weekend errands list?” |
 | Read a list | “What’s on my weekend errands list?” |
 | Find saved lists | “Show my lists.” |
 
-Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. The **Notes & lists** window groups all notes by topic.
+Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Use **Search notes** in the **Notes & lists** window to find notes by text or topic.
 
-Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items.
+Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, select a list item and choose **Check off** or **Uncheck**. Check marks survive app restarts.
 
 ## Local data
 

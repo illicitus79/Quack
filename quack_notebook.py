@@ -1,6 +1,7 @@
 import re
 import sqlite3
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS list_items (
     body_key TEXT NOT NULL,
     UNIQUE (list_id, body_key)
 );
+CREATE TABLE IF NOT EXISTS completed_list_items (
+    item_id INTEGER PRIMARY KEY REFERENCES list_items(id) ON DELETE CASCADE
+);
 """
 
 SHOW = r"(?:show(?: me)?|read(?: back| me)?|open|retrieve|list)"
@@ -42,6 +46,7 @@ NOTE_SAVE = r"(?:take|make|write(?: down)?|save|add|create|record|store) (?:a (?
 NOTE_COLLECTION = rf"(?:all (?:of )?)?{OWNER}(?:saved )?notes"
 TOPIC_PREFIX = r"(?:(?:under|in) (?:(?:the )?topic (?:called |named )?)?|to (?:the )?topic (?:called |named )?)"
 TOPIC_NAME = r'(?:"[^"]+"|“[^”]+”|.+?)'
+LIST_REFERENCE = rf"{OWNER}(?:list (?:called|named) )?(.+?)(?: list)?"
 COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, pattern in (
     ("note_topics", rf"(?:{NOTE_SHOW} {OWNER}note topics|what note topics do i have)"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
@@ -64,11 +69,16 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?(\S.*?) list"),
     ("add_items", rf"(?:add|put|append) (.+?) (?:to|on|onto|in) {OWNER}list (?:called|named) (.+)"),
     ("add_items", r"(?:add|put|append) (.+?) (?:to|on|onto|in) (?:(?:my|the|a) )?(.+?) list"),
+    ("complete_item", rf"(?:check off|cross off|complete) (.+?) (?:on|in|from) {LIST_REFERENCE}"),
+    ("complete_item", rf"mark (.+?) (?:as )?(?:done|complete|completed) (?:on|in) {LIST_REFERENCE}"),
+    ("reopen_item", rf"(?:uncheck|reopen) (.+?) (?:on|in|from) {LIST_REFERENCE}"),
+    ("reopen_item", rf"mark (.+?) (?:as )?(?:open|incomplete|unchecked) (?:on|in) {LIST_REFERENCE}"),
+    ("open_items", rf"what(?:'s| is) (?:left|still open) (?:on|in) {LIST_REFERENCE}"),
     ("read_list", rf"(?:{SHOW}|what(?:'s| is) (?:in|on)|what do i have (?:in|on)) {OWNER}list (?:called|named) (.+)"),
     ("read_list", rf"(?:{SHOW}|what(?:'s| is) (?:in|on)|what do i have (?:in|on)) {OWNER}(.+?) list"),
     ("help", r"(?:(?:keep|save|store|manage) (?:my )?(?:notes|lists|notes and lists)|(?:create|make|start) (?:a |a new |new )?list)"),
 ))
-HELP = 'Try “Save a note under Travel: Pack a charger,” “Show my notes by topic,” or “Add milk to my shopping list.”'
+HELP = 'Try “Show my notes by topic,” “Add milk to my shopping list,” or “Check off milk on my shopping list.”'
 NOTE_TOPIC_SUFFIX = re.compile(r"\s+(?:under|in) (?:the )?topic (.+)\Z", re.IGNORECASE)
 NOTE_REQUEST_SUFFIX = re.compile(
     r"(?:^|(?P<sentence_end>[.!?])\s+|[,;\n]\s*)"
@@ -103,6 +113,12 @@ def _name(text):
 
 def _numbered(items):
     return "\n".join(f"{index}. {item}" for index, item in enumerate(items, 1))
+
+
+@dataclass(frozen=True)
+class ListItem:
+    body: str
+    completed: bool
 
 
 class Notebook:
@@ -196,14 +212,43 @@ class Notebook:
         return name, added
 
     def read_list(self, name):
+        loaded = self.read_checklist(name)
+        if loaded is None:
+            return None
+        title, items = loaded
+        return title, [item.body for item in items]
+
+    def read_checklist(self, name):
         with self._connect() as db:
             match = db.execute("SELECT id, name FROM lists WHERE name_key = ?", (_key(name),)).fetchone()
             if match is None:
                 return None
             list_id, title = match
-            return title, [body for (body,) in db.execute(
-                "SELECT body FROM list_items WHERE list_id = ? ORDER BY id", (list_id,),
-            )]
+            rows = db.execute("""
+                SELECT li.body, done.item_id IS NOT NULL
+                FROM list_items AS li
+                LEFT JOIN completed_list_items AS done ON done.item_id = li.id
+                WHERE li.list_id = ? ORDER BY li.id
+            """, (list_id,))
+            return title, [ListItem(body, bool(completed)) for body, completed in rows]
+
+    def set_list_item_completed(self, name, item, completed):
+        with self._connect() as db:
+            stored_list = db.execute("SELECT id, name FROM lists WHERE name_key = ?", (_key(name),)).fetchone()
+            if stored_list is None:
+                raise LookupError(f"I couldn’t find a {name} list.")
+            list_id, title = stored_list
+            stored_item = db.execute(
+                "SELECT id, body FROM list_items WHERE list_id = ? AND body_key = ?", (list_id, _key(item)),
+            ).fetchone()
+            if stored_item is None:
+                raise LookupError(f"I couldn’t find ‘{item}’ on your {title} list.")
+            item_id, body = stored_item
+            if completed:
+                result = db.execute("INSERT OR IGNORE INTO completed_list_items (item_id) VALUES (?)", (item_id,))
+            else:
+                result = db.execute("DELETE FROM completed_list_items WHERE item_id = ?", (item_id,))
+            return title, body, bool(result.rowcount)
 
     def reply(self, text, *, suggest_topic=None):
         original = _spoken_text(text)
@@ -270,11 +315,30 @@ class Notebook:
                 return f"That’s already on your {title} list."
             return f"Added {', '.join(added)} to your {title} list."
 
-        loaded = self.read_list(name)
+        if action in ("complete_item", "reopen_item"):
+            completed = action == "complete_item"
+            try:
+                title, item, changed = self.set_list_item_completed(name, _name(values[0]), completed)
+            except LookupError as error:
+                return str(error)
+            if not changed:
+                state = "checked off" if completed else "unchecked"
+                return f"{item} is already {state} on your {title} list."
+            verb = "Checked off" if completed else "Unchecked"
+            return f"{verb} {item} on your {title} list."
+
+        loaded = self.read_checklist(name)
         if loaded is None and name.casefold().startswith("by "):
             # Whisper can hear "read my" as "read by". Try the existing list first.
-            loaded = self.read_list(name[3:])
+            loaded = self.read_checklist(name[3:])
         if loaded is None:
             return f"I couldn’t find a {name} list. Say ‘Show my lists’ to see what’s saved."
         title, items = loaded
-        return (f"Here’s your {title} list.\n" + _numbered(items)) if items else f"Your {title} list is empty."
+        if not items:
+            return f"Your {title} list is empty."
+        if action == "open_items":
+            pending = [item.body for item in items if not item.completed]
+            return (f"Still on your {title} list.\n" + _numbered(pending)) if pending else f"Everything on your {title} list is checked off."
+        return f"Here’s your {title} list.\n" + _numbered(
+            f"{item.body} (checked off)" if item.completed else item.body for item in items
+        )

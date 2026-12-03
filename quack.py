@@ -540,21 +540,47 @@ class Quack:
             answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic)
             if answer is None:
                 self.events.put(("phase", "Thinking"))
-                answer = self.chat.reply(text)
-                self.events.put(("QUACK", answer))
+                self.reply_to_chat(text, speak)
             else:
                 self.events.put(("notebook_reply", answer))
+                if speak:
+                    self.play_reply((answer,))
         except Exception as error:
             self.events.put(("NOTICE", str(error)))
             self.events.put(("ready", "Try again or type a message."))
             return
-        if speak and not self.closed.is_set():
-            self.events.put(("phase", "Speaking"))
-            try:
-                self.speech.say(answer)
-            except Exception as error:
-                self.events.put(("NOTICE", f"Could not play the reply. {error}"))
         self.events.put(("ready", None))
+
+    def reply_to_chat(self, text, speak):
+        if not speak:
+            self.events.put(("QUACK", self.chat.reply(text)))
+            return
+        sentences = queue.Queue()
+        playback = threading.Thread(
+            target=self.play_reply, args=(iter(sentences.get, None),), kwargs={"prepare": True}, daemon=True,
+        )
+        playback.start()
+        try:
+            answer = self.chat.reply(text, on_sentence=sentences.put)
+            self.events.put(("QUACK", answer))
+        finally:
+            sentences.put(None)
+            playback.join()
+
+    def play_reply(self, sentences, *, prepare=False):
+        speaking = False
+        try:
+            if prepare and not self.closed.is_set():
+                self.speech.prepare_playback()
+            for sentence in sentences:
+                if self.closed.is_set():
+                    return
+                if not speaking:
+                    self.events.put(("phase", "Speaking"))
+                    speaking = True
+                self.speech.say(sentence)
+        except Exception as error:
+            self.events.put(("NOTICE", f"Could not play the reply. {error}"))
 
     def suggest_note_topic(self, body, topics):
         self.events.put(("phase", "Choosing note topic"))
@@ -653,6 +679,8 @@ class NotebookWindow:
     def __init__(self, owner):
         self.notebook = owner.notebook
         self.names = []
+        self.items = []
+        self.list_title = ""
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=16)
         self.window.title("Quack · Notes & lists")
         self.window.geometry("620x450")
@@ -660,6 +688,17 @@ class NotebookWindow:
         self.window.transient(owner.root)
         self.window.bind("<Escape>", owner.cancel_capture)
         tk.Label(self.window, text="Notes & lists", font=("Georgia", 22, "bold"), bg=PAPER, fg=INK).pack(anchor="w", pady=(0, 12))
+
+        search_row = tk.Frame(self.window, bg=PAPER)
+        search_row.pack(fill="x", pady=(0, 10))
+        self.search = tk.StringVar(self.window)
+        tk.Label(search_row, text="Search notes", font=BODY, bg=PAPER, fg=INK).pack(side="left", padx=(0, 8))
+        self.search_box = tk.Entry(search_row, textvariable=self.search, font=BODY, bg=WHITE, fg=INK)
+        self.search_box.pack(side="left", fill="x", expand=True)
+        tk.Button(search_row, text="Clear", command=lambda: self.search.set(""), font=BODY, bg=WHITE, fg=INK).pack(
+            side="left", padx=(8, 0),
+        )
+        self.window.bind("<Control-f>", lambda _event: self.search_box.focus_set())
 
         panel = tk.Frame(self.window, bg=PAPER)
         panel.pack(fill="both", expand=True)
@@ -680,15 +719,32 @@ class NotebookWindow:
         reader.pack(side="right", fill="both", expand=True)
         self.title = tk.Label(reader, font=("Bahnschrift", 15), bg=WHITE, fg=INK)
         self.title.pack(anchor="w", padx=12, pady=(9, 2))
-        text_scroll = tk.Scrollbar(reader)
-        text_scroll.pack(side="right", fill="y")
+        self.reader_scroll = tk.Scrollbar(reader)
+        self.reader_scroll.pack(side="right", fill="y")
         self.body = tk.Text(
             reader, wrap="word", bg=WHITE, fg=INK, font=BODY, state="disabled",
-            relief="flat", highlightthickness=0, padx=12, pady=9, yscrollcommand=text_scroll.set,
+            relief="flat", highlightthickness=0, padx=12, pady=9, yscrollcommand=self.reader_scroll.set,
         )
         self.body.pack(side="left", fill="both", expand=True)
         self.body.tag_configure("topic", font=("Bahnschrift", 12, "bold"))
-        text_scroll.configure(command=self.body.yview)
+        self.checklist = tk.Listbox(
+            reader, bg=WHITE, fg=INK, font=BODY, selectbackground=INK, selectforeground=WHITE,
+            relief="flat", borderwidth=0, highlightthickness=0, exportselection=False,
+            yscrollcommand=self.reader_scroll.set,
+        )
+        self.checklist.bind("<<ListboxSelect>>", self.update_item_button)
+        self.checklist.bind("<space>", self.toggle_item)
+        self.checklist.bind("<Double-Button-1>", self.toggle_item)
+        self.checklist_scroll = tk.Scrollbar(reader, orient="horizontal", command=self.checklist.xview)
+        self.checklist.configure(xscrollcommand=self.checklist_scroll.set)
+        self.check_button = tk.Button(reader, text="Check off", command=self.toggle_item, font=BODY, bg=SOFT, fg=INK)
+        self.search.trace_add("write", self.show_search)
+
+    def show_search(self, *_args):
+        self.navigation.selection_clear(0, "end")
+        self.navigation.selection_set(0)
+        self.navigation.see(0)
+        self.show_selection()
 
     def refresh(self):
         selected = self.navigation.curselection()
@@ -711,17 +767,30 @@ class NotebookWindow:
         index = selected[0]
         try:
             if index == 0:
-                groups = self.notebook.notes_by_topic()
-                self.show_content("All notes", "" if groups else "You haven’t saved any notes yet.", groups=groups)
+                phrase = self.search.get().strip()
+                groups = self.notebook.notes_by_topic(phrase)
+                empty = "No notes match your search." if phrase else "You haven’t saved any notes yet."
+                self.show_content("Search results" if phrase else "All notes", "" if groups else empty, groups=groups)
             else:
                 title = self.names[index - 1]
-                loaded = self.notebook.read_list(title)
+                loaded = self.notebook.read_checklist(title)
                 items = loaded[1] if loaded is not None else []
-                self.show_content(title, "\n".join(f"• {item}" for item in items) or "This list is empty.")
+                if items:
+                    self.show_checklist(title, items)
+                else:
+                    self.show_content(title, "This list is empty.")
         except (OSError, sqlite3.Error):
             self.show_content("Notebook unavailable", "Quack couldn’t read the local notebook.")
 
     def show_content(self, title, text, *, groups=None):
+        self.checklist.pack_forget()
+        self.checklist.selection_clear(0, "end")
+        self.checklist_scroll.pack_forget()
+        self.check_button.pack_forget()
+        self.items = []
+        self.list_title = ""
+        self.body.pack(side="left", fill="both", expand=True)
+        self.reader_scroll.configure(command=self.body.yview)
         self.title.configure(text=title)
         self.body.configure(state="normal")
         self.body.delete("1.0", "end")
@@ -730,6 +799,44 @@ class NotebookWindow:
             self.body.insert("end", topic + "\n", "topic")
             self.body.insert("end", "\n\n".join(notes) + "\n\n")
         self.body.configure(state="disabled")
+
+    def show_checklist(self, title, items):
+        selected = self.checklist.curselection()
+        previous = self.items[selected[0]].body if selected and title == self.list_title else None
+        self.list_title, self.items = title, items
+        self.title.configure(text=title)
+        self.body.pack_forget()
+        self.check_button.pack(side="bottom", anchor="w", before=self.reader_scroll, padx=12, pady=8)
+        self.checklist_scroll.pack(side="bottom", fill="x", before=self.reader_scroll)
+        self.checklist.pack(side="left", fill="both", expand=True, padx=10, pady=5)
+        self.reader_scroll.configure(command=self.checklist.yview)
+        self.checklist.delete(0, "end")
+        for index, item in enumerate(items):
+            mark = "☑" if item.completed else "☐"
+            self.checklist.insert("end", f"{mark}  {item.body}")
+            if item.completed:
+                self.checklist.itemconfigure(index, fg=MUTED)
+            if item.body == previous:
+                self.checklist.selection_set(index)
+                self.checklist.see(index)
+        self.update_item_button()
+
+    def update_item_button(self, _event=None):
+        selected = self.checklist.curselection()
+        completed = bool(selected and self.items[selected[0]].completed)
+        self.check_button.configure(text="Uncheck" if completed else "Check off", state="normal" if selected else "disabled")
+
+    def toggle_item(self, _event=None):
+        selected = self.checklist.curselection()
+        if selected:
+            item = self.items[selected[0]]
+            try:
+                self.notebook.set_list_item_completed(self.list_title, item.body, not item.completed)
+            except (LookupError, OSError, sqlite3.Error):
+                self.show_content("Notebook unavailable", "Quack couldn’t update this list item.")
+            else:
+                self.show_selection()
+        return "break"
 
 
 if __name__ == "__main__":

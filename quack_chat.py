@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import threading
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -14,14 +15,49 @@ from quack_config import DEFAULT_CHAT_MODEL
 MODEL = DEFAULT_CHAT_MODEL
 CHAT_REPLY_TOKENS = 384
 SYSTEM_PROMPT = (
-    "You are Quack, a friendly voice assistant. Answer in natural spoken English, "
-    "usually in one to three short sentences. Use plain text with no Markdown. "
-    "Give the answer directly. End with a complete sentence and skip routine offers to help or postscripts. "
-    "The app handles notes and lists separately. You have no access to saved data. "
-    "Never claim that you saved, changed, deleted, or retrieved anything. "
-    "For help finding saved notes or lists, direct the user to Notes & lists in Quack."
+    "You are Quack, a friendly voice assistant. "
+    "You have no access to saved data. Never claim that you saved, changed, deleted, or retrieved anything. "
+    "Answer the user's question directly in plain spoken English, usually in one to three short sentences. "
+    "Give more detail when requested. Use complete sentences and finish once the answer is complete."
 )
-SENTENCE_END = re.compile(r"(?<!\d)[.!?][\"”’')\]]*(?=\s|$)")
+NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
+NOTEBOOK_HELP = " For help finding saved notes or lists, direct the user to Notes & lists in Quack."
+SENTENCE_END = re.compile(r"[.!?]+[\"”’')\]]*(?=\s|$)")
+ABBREVIATION = re.compile(r"\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|e\.g|i\.e)\.$|\b(?:[a-z]\.){1,4}$", re.IGNORECASE)
+REPLY_LIMIT_NOTICE = "I reached the reply limit. Ask me for the rest in smaller parts."
+
+
+def _sentence_ends(text, start=0):
+    for match in SENTENCE_END.finditer(text, start):
+        sentence = text[start:match.end()].strip()
+        if ABBREVIATION.search(sentence) or re.fullmatch(r"\d+\.", sentence):
+            continue
+        start = match.end()
+        yield start
+
+
+class ReplyStream:
+    def __init__(self, on_sentence):
+        self.on_sentence = on_sentence
+        self.text = ""
+        self.sentence_end = 0
+
+    @property
+    def spoken(self):
+        return self.text[:self.sentence_end].strip()
+
+    def feed(self, chunk):
+        self.text += chunk
+        for end in _sentence_ends(self.text, self.sentence_end):
+            if end == len(self.text):
+                break  # The next chunk can still turn this period into a decimal or an abbreviation.
+            self.on_sentence(self.text[self.sentence_end:end].strip())
+            self.sentence_end = end
+
+    def finish(self, answer):
+        remaining = answer.removeprefix(self.spoken).strip()
+        if remaining:
+            self.on_sentence(remaining)
 
 
 class OllamaChat:
@@ -33,14 +69,32 @@ class OllamaChat:
         self.server_lock = threading.Lock()
         self.closed = False
 
-    def _request(self, path, payload=None, timeout=90):
+    def _open_request(self, path, payload, timeout):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         req = Request(
             f"http://127.0.0.1:11434{path}", data=body,
             headers={"Content-Type": "application/json"},
         )
-        with self.opener.open(req, timeout=timeout) as response:
+        return self.opener.open(req, timeout=timeout)
+
+    def _request(self, path, payload=None, timeout=90):
+        with self._open_request(path, payload, timeout) as response:
             return json.load(response)
+
+    def _request_stream(self, payload, stream):
+        with self._open_request("/api/chat", payload, 90) as response:
+            for line in response:
+                if self.closed:
+                    raise RuntimeError("The Ollama session has closed.")
+                if not line.strip():
+                    continue
+                part = json.loads(line)
+                if part.get("error"):
+                    raise RuntimeError(f"Ollama stopped generating a reply. {part['error']}")
+                stream.feed(part.get("message", {}).get("content", ""))
+                if part.get("done"):
+                    return stream.text.strip(), part.get("done_reason") == "length"
+        raise RuntimeError("Ollama disconnected before finishing the reply.")
 
     def _reachable(self):
         try:
@@ -125,38 +179,55 @@ class OllamaChat:
         topic = " ".join(topic.split())
         return topic if 0 < len(topic) <= 60 else None
 
-    def reply(self, text):
+    def reply(self, text, *, on_sentence=None):
         self.ensure_server()
         user = {"role": "user", "content": text}
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}, *self.history, user]
-        answer, hit_limit = self._request_reply(messages)
-        if hit_limit:
-            answer = self._recover_reply(messages, answer)
+        prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
+        messages = [{"role": "system", "content": prompt}, *self.history, user]
+        stream = ReplyStream(on_sentence) if on_sentence is not None else None
+        try:
+            answer, hit_limit = self._request_reply(messages, stream=stream)
+        except RuntimeError:
+            if stream is None or not stream.spoken:
+                raise
+            answer = f"{stream.spoken}\n\nOllama stopped before the reply was finished."
+        else:
+            if hit_limit and stream is not None and stream.spoken:
+                stream.feed(" ")
+                answer = f"{stream.spoken}\n\n{REPLY_LIMIT_NOTICE}"
+            elif hit_limit:
+                answer = self._recover_reply(messages, answer)
         if not answer:
             raise RuntimeError("Ollama returned an empty reply. Try again.")
+        if stream is not None:
+            stream.finish(answer)
         self.history = (self.history + [user, {"role": "assistant", "content": answer}])[-8:]
         return answer
 
-    def _request_reply(self, messages, *, compact=False):
+    def _request_reply(self, messages, *, compact=False, stream=None):
         payload = {
-            "model": self.model, "messages": messages, "stream": False,
+            "model": self.model, "messages": messages, "stream": stream is not None,
             "keep_alive": "5m",
             "options": {"num_ctx": 2048, "num_predict": CHAT_REPLY_TOKENS},
         }
         if compact:
             payload["think"] = False
         try:
+            if stream is not None:
+                return self._request_stream(payload, stream)
             response = self._request("/api/chat", payload)
         except HTTPError as error:
             if error.code == 404:
                 raise RuntimeError(f"Ollama could not find {self.model}. Select an installed model in Settings.") from error
             raise RuntimeError(f"Ollama returned HTTP {error.code}. Check Ollama and try again.") from error
-        except (URLError, OSError) as error:
+        except (URLError, OSError, HTTPException) as error:
             raise RuntimeError("Ollama stopped responding. Try again once it is ready.") from error
+        except ValueError as error:
+            raise RuntimeError("Ollama returned an unreadable reply. Try again.") from error
         return response.get("message", {}).get("content", "").strip(), response.get("done_reason") == "length"
 
     def _recover_reply(self, messages, draft):
-        shorter_prompt = SYSTEM_PROMPT + " Give a complete answer in at most 100 words. Keep only essential details."
+        shorter_prompt = messages[0]["content"] + " Give a complete answer in at most 100 words. Keep only essential details."
         shorter_messages = [{"role": "system", "content": shorter_prompt}, *messages[1:]]
         try:
             shorter_answer, hit_limit = self._request_reply(shorter_messages, compact=True)
@@ -165,12 +236,11 @@ class OllamaChat:
         if shorter_answer and not hit_limit:
             return shorter_answer
 
-        notice = "I reached the reply limit. Ask me for the rest in smaller parts."
         for answer in (draft, shorter_answer):
-            end = max((match.end() for match in SENTENCE_END.finditer(answer)), default=0)
+            end = max(_sentence_ends(answer), default=0)
             if end:
-                return f"{answer[:end]}\n\n{notice}"
-        return notice
+                return f"{answer[:end]}\n\n{REPLY_LIMIT_NOTICE}"
+        return REPLY_LIMIT_NOTICE
 
     def clear(self):
         self.history.clear()

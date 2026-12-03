@@ -76,7 +76,7 @@ Say or type any of these in the main window.
 | Add a task with a deadline | “Add a task to send the form due Friday at 5 PM.” |
 | Show tasks | “Show my tasks.” / “Show open tasks.” |
 | Complete or reopen a task | “Mark task 2 done.” / “Reopen task 2.” |
-| Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Remind me tomorrow at 9 AM to call the dentist.” |
+| Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Set a reminder at 3.45 PM on coming Tuesday about my call.” |
 | View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
 Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Use **Search notes** in the **Notes & lists** window to find notes by text or topic.

@@ -17,15 +17,38 @@ CHAT_REPLY_TOKENS = 384
 SYSTEM_PROMPT = (
     "You are Quack, a friendly voice assistant. "
     "You have no access to saved data. Never claim that you saved, changed, deleted, or retrieved anything. "
-    "Answer the user's question directly in plain spoken English, usually in one to three short sentences. "
-    "Give more detail when requested. Cover each point once in complete sentences. "
-    "End after the last new point. Include a recap only when the user asks for one."
+    "Reply in plain spoken English. For casual conversation, use one or two natural sentences. "
+    "For questions or requests, give the answer directly and cover each point once. Add detail when asked."
 )
 NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|tasks?|reminders?|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
 NOTEBOOK_HELP = " For questions about saved notes, lists, tasks, or reminders, direct the user to Notes & lists in Quack."
+RECAP_REQUEST = re.compile(
+    r"\b(?:summari[sz]e|sum up|recap (?:our|the|this|what|my|that)|"
+    r"(?:give|show|write|provide|include|want|need|have)(?: me)? (?:a |the )?(?:brief |quick |short )?(?:recap|summary)|"
+    r"what (?:did|have) we (?:discuss(?:ed)?|cover(?:ed)?|talk(?:ed)? about))\b"
+    r"|^\s*(?:please\s+)?recap(?:,?\s+please)?[.!?]*\s*$",
+    re.IGNORECASE,
+)
+REPLY_TRAILER = re.compile(
+    r"^[ \t]*(?:(?P<end_marker>\[end(?: of (?:conversation|response))?\])|"
+    r"(?P<recap>(?:#{1,6}[ \t]+)?(?:\*\*|__)?(?:(?:brief|quick)[ \t]+)?recap"
+    r"(?:\*\*|__)?[ \t]*(?::|(?=\r?\n))))",
+    re.IGNORECASE | re.MULTILINE,
+)
 SENTENCE_END = re.compile(r"[.!?]+[\"”’')\]]*(?=\s|$)")
 ABBREVIATION = re.compile(r"\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|e\.g|i\.e)\.$|\b(?:[a-z]\.){1,4}$", re.IGNORECASE)
 REPLY_LIMIT_NOTICE = "I reached the reply limit. Ask me for the rest in smaller parts."
+
+
+def _trim_reply_trailer(text, keep_recap):
+    start = 0
+    for marker in REPLY_TRAILER.finditer(text):
+        before = text[start:marker.start()].rstrip()
+        if marker["end_marker"] and not before:
+            start = marker.end()
+        elif before and (marker["end_marker"] or not keep_recap):
+            return before, True
+    return text[start:], False
 
 
 def _sentence_ends(text, start=0):
@@ -38,8 +61,9 @@ def _sentence_ends(text, start=0):
 
 
 class ReplyStream:
-    def __init__(self, on_sentence):
+    def __init__(self, on_sentence, *, keep_recap=False):
         self.on_sentence = on_sentence
+        self.keep_recap = keep_recap
         self.text = ""
         self.sentence_end = 0
 
@@ -48,12 +72,13 @@ class ReplyStream:
         return self.text[:self.sentence_end].strip()
 
     def feed(self, chunk):
-        self.text += chunk
+        self.text, stopped_at_trailer = _trim_reply_trailer(self.text + chunk, self.keep_recap)
         for end in _sentence_ends(self.text, self.sentence_end):
             if end == len(self.text):
                 break  # The next chunk can still turn this period into a decimal or an abbreviation.
             self.on_sentence(self.text[self.sentence_end:end].strip())
             self.sentence_end = end
+        return stopped_at_trailer
 
     def finish(self, answer):
         remaining = answer.removeprefix(self.spoken).strip()
@@ -94,7 +119,8 @@ class OllamaChat:
                 part = json.loads(line)
                 if part.get("error"):
                     raise RuntimeError(f"Ollama stopped generating a reply. {part['error']}")
-                stream.feed(part.get("message", {}).get("content", ""))
+                if stream.feed(part.get("message", {}).get("content", "")):
+                    return stream.text.strip(), False
                 if part.get("done"):
                     return stream.text.strip(), part.get("done_reason") == "length"
         raise RuntimeError("Ollama disconnected before finishing the reply.")
@@ -189,7 +215,7 @@ class OllamaChat:
         user = {"role": "user", "content": text}
         prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
         messages = [{"role": "system", "content": prompt}, *self.history, user]
-        stream = ReplyStream(on_sentence) if on_sentence is not None else None
+        stream = ReplyStream(on_sentence, keep_recap=bool(RECAP_REQUEST.search(text))) if on_sentence is not None else None
         try:
             answer, hit_limit = self._request_reply(messages, stream=stream, cancelled=cancelled)
         except RuntimeError:
@@ -236,7 +262,9 @@ class OllamaChat:
             raise RuntimeError("Ollama stopped responding. Try again once it is ready.") from error
         except ValueError as error:
             raise RuntimeError("Ollama returned an unreadable reply. Try again.") from error
-        return response.get("message", {}).get("content", "").strip(), response.get("done_reason") == "length"
+        text = response.get("message", {}).get("content", "")
+        answer, stopped_at_trailer = _trim_reply_trailer(text, bool(RECAP_REQUEST.search(messages[-1]["content"])))
+        return answer.strip(), response.get("done_reason") == "length" and not stopped_at_trailer
 
     def _recover_reply(self, messages, draft):
         shorter_prompt = messages[0]["content"] + " Give a complete answer in at most 100 words. Keep only essential details."

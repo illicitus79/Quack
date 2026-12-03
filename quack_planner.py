@@ -23,9 +23,12 @@ CREATE INDEX IF NOT EXISTS reminders_state_due ON reminders(state, due_at);
 """
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-DAY = rf"(?:today|tomorrow|(?:next )?(?:{'|'.join(WEEKDAYS)})|\d{{4}}-\d{{2}}-\d{{2}})"
-DATE_AND_TIME = re.compile(rf"(?:on )?({DAY})\s+(?:at\s+)?(.+)")
-SCHEDULE_WORD = re.compile(rf"\b(?:due\s+|in\s+|at\s+|(?:on\s+)?{DAY}(?=\s|$))", re.IGNORECASE)
+WEEKDAY = rf"(?:(?:next|this(?: coming)?|(?:the )?coming) )?(?:{'|'.join(WEEKDAYS)})"
+DAY = rf"(?:today|tomorrow|{WEEKDAY}|\d{{4}}-\d{{2}}-\d{{2}})"
+DAY_TIME_SEPARATOR = r"(?:\s*,\s*|\s+)"
+DATE_AND_TIME = re.compile(rf"(?:on )?({DAY}){DAY_TIME_SEPARATOR}(?:at\s+)?(.+)")
+TIME_AND_DATE = re.compile(rf"(?:at\s+)?(.+?){DAY_TIME_SEPARATOR}(?:on\s+)?({DAY})")
+SCHEDULE_WORD = re.compile(rf"\b(?:due\s+|in\s+|at\s+|(?:on\s+)?{DAY}(?=[\s,]|$))", re.IGNORECASE)
 SMALL_NUMBERS = dict(zip(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
     range(20),
@@ -34,6 +37,21 @@ TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(),
 DURATIONS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800}
 DURATION_PART = re.compile(r"(.+?)\s+(seconds?|minutes?|hours?|days?|weeks?)\b")
 TIME_HELP = "Give me a time such as ‘in 10 minutes,’ ‘tomorrow at 9 AM,’ or ‘Friday at 17:30.’"
+READ_REQUEST = re.compile(
+    r"^(?:show(?: me)?|list|read(?: me)?(?: out| back)?|tell me(?: about)?|give me|display|fetch(?: me)?|pull up)\s+",
+    re.IGNORECASE,
+)
+READ_QUESTION = re.compile(
+    r"^(?:what(?: are| is|['’](?:s|re))?|which(?: are)?|do (?:i|we) have|have (?:i|we) got|are there)\s+",
+    re.IGNORECASE,
+)
+PLANNER_LIST = re.compile(
+    r"(?:all(?: of)? |any |my |the )*"
+    r"(?:(?P<status>open|completed|upcoming|pending|active|saved|scheduled) )?(?P<label>tasks|reminders)"
+    r"(?: (?:do (?:i|we) have(?: set| scheduled| coming up)?|have (?:i|we) (?:got|set|scheduled)"
+    r"|are|(?:are )?(?:set|scheduled|pending|coming up)))?",
+    re.IGNORECASE,
+)
 
 
 def _key(value):
@@ -75,7 +93,8 @@ def _clock(source):
     if match is None:
         raise ValueError(TIME_HELP)
     clock, meridiem = match.groups()
-    hour_source, separator, minute_source = clock.strip().removesuffix(" o'clock").partition(":")
+    clock = re.sub(r"(?<=\d)\.(?=\d{2}$)", ":", clock.strip())
+    hour_source, separator, minute_source = clock.removesuffix(" o'clock").partition(":")
     if separator:
         hour, minute = _number(hour_source.strip()), _number(minute_source.strip())
     else:
@@ -97,21 +116,28 @@ def parse_when(source, *, now=None):
     """Return a UTC timestamp from a relative duration or a local calendar time."""
     now = datetime.now() if now is None else now
     source = _key(source.strip(" ,.!?")).removeprefix("due ")
-    source = re.sub(r"\b([ap])\s*\.?\s*m\.?(?=\s|$)", r"\1m", source)
+    source = re.sub(r"(?<![a-z])([ap])\s*\.?\s*m\.?(?=[\s,]|$)", r"\1m", source)
     if source.startswith("in "):
         return math.ceil(now.timestamp() + _duration(source[3:]))
 
     dated = DATE_AND_TIME.fullmatch(source)
-    day, clock = dated.groups() if dated else (None, source.removeprefix("at "))
+    time_first = TIME_AND_DATE.fullmatch(source) if dated is None else None
+    if dated:
+        day, clock = dated.groups()
+    elif time_first:
+        clock, day = time_first.groups()
+    else:
+        day, clock = None, source.removeprefix("at ")
     local_time = _clock(clock)
     today = now.date()
     target = today
-    weekday = day.removeprefix("next ") if day else ""
+    weekday = day.split()[-1] if day else ""
     if day == "tomorrow":
         target += timedelta(days=1)
     elif weekday in WEEKDAYS:
         offset = (WEEKDAYS.index(weekday) - today.weekday()) % 7
-        target += timedelta(days=offset or (7 if day.startswith("next ") else 0))
+        coming = day.startswith("next ") or "coming " in day
+        target += timedelta(days=offset or (7 if coming else 0))
     elif day and day != "today":
         try:
             target = date.fromisoformat(day)
@@ -146,7 +172,7 @@ def _scheduled_body(body):
         except ValueError as error:
             if match.group().casefold().startswith("due ") or str(error) != TIME_HELP:
                 raise
-            if re.match(rf"(?:on )?{DAY}\s+at\b", _key(body[match.start():])):
+            if re.match(rf"(?:on )?{DAY}{DAY_TIME_SEPARATOR}at\b", _key(body[match.start():])):
                 raise
     return body.strip(), None
 
@@ -294,14 +320,16 @@ class Planner:
                 number, body = self.set_task_completed(marked or reference, completed)
                 return f"{'Completed' if completed else 'Reopened'} task {number}. {body}."
 
-        listing = re.fullmatch(r"(?:(?:show(?: me)?|list|read) (?:all )?(?:my |the )?(?:(open|completed|upcoming) )?(tasks|reminders)|what (tasks|reminders) do i have)", text, re.IGNORECASE)
+        query = READ_REQUEST.sub("", _key(text), count=1)
+        query = READ_QUESTION.sub("", query, count=1)
+        listing = PLANNER_LIST.fullmatch(query)
         if listing:
-            label = (listing[2] or listing[3]).casefold()
-            status = (listing[1] or "").casefold()
+            label = listing["label"]
+            status = listing["status"]
             if label == "reminders":
                 rows = self.reminders()
                 return "Your reminders.\n" + "\n".join(f"Reminder {r.id}. {r.body}, {format_when(r.due_at)}." for r in rows) if rows else "You have no pending reminders."
-            tasks = self.tasks(completed={"open": False, "completed": True}.get(status))
+            tasks = self.tasks(completed={"open": False, "pending": False, "active": False, "completed": True}.get(status))
             if not tasks:
                 return "No matching tasks."
             lines = []

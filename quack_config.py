@@ -46,6 +46,11 @@ class Settings:
     qwen_device: str = "CPU"
     style: str = "Neutral"
     custom_style: str = ""
+    setup_check_ollama: bool = True
+    setup_show_progress: bool = True
+    setup_write_log: bool = True
+    setup_test_microphone: bool = True
+    setup_preview_voice: bool = True
 
     def voice_instruction(self):
         if self.speech_engine != EXPRESSIVE_ENGINE:

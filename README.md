@@ -41,12 +41,18 @@ Quack plays a short rising chime when it wakes and a falling chime when it goes 
 
 While sleeping, Quack keeps the microphone active to detect your wake phrase. Other speech is dropped after local recognition before it reaches the conversation, notebook, or Ollama. This mode uses Whisper to recognize the words at the start of an utterance, so a short pause is needed to finish checking the wake phrase. Quack opens in manual mode each time.
 
-## Model and voice settings
+## Model & Audio Center
 
-- **Ollama assistant.** Pick one of the local models listed in **Settings → Assistant & microphone**. Use `ollama pull MODEL` for another Ollama model, then refresh the picker.
-- **Whisper transcription.** Pick a downloaded model or use **Download Whisper model**. Tiny English is the lightweight default. Larger models take more memory and can slow down wake-phrase recognition. CPU is the default. CUDA requires a compatible NVIDIA GPU and CTranslate2's CUDA dependencies. [faster-whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu)
-- **Piper speech.** Choose a voice in **Settings → Voice & expression**. Piper is the lightweight default. You can download more voices from the picker, or place a Piper `.onnx` and its matching `.onnx.json` under `models/` to have Quack discover them.
-- **Qwen expressive speech.** Select **Qwen3-TTS 1.7B CustomVoice** for emotion presets or a custom instruction such as “Speak with warm, gentle reassurance.” Select a speaker and device, use **Install Qwen runtime** and **Download Qwen model**, then apply. The optional 0.6B model uses its speaker's default delivery. Qwen models require substantially more memory and can be slow on CPU. CUDA uses a separate PyTorch installation and requires a supported NVIDIA GPU and driver. [Qwen3-TTS model and voice instructions](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)
+Open **Settings → Model & audio** to check Ollama, Whisper, and speech readiness together.
+
+- **Ollama assistant.** Pick an installed local model. Use `ollama pull MODEL` to add another model, then choose **Refresh models**.
+- **Whisper transcription.** Pick a downloaded model or use **Download model**. Tiny English is the lightweight default. Larger models take more memory and can slow down wake-phrase recognition. CPU is the default. CUDA requires a compatible NVIDIA GPU and CTranslate2's CUDA dependencies. **Test microphone** shows input levels from the Windows default microphone for three seconds without saving audio. [faster-whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu)
+- **Piper speech.** Choose **Piper** for lightweight speech. Download voices from the picker, or put a Piper `.onnx` and its matching `.onnx.json` under `models/`.
+- **Qwen expressive speech.** Select **Qwen3-TTS 1.7B CustomVoice** for emotion presets or a custom instruction such as “Speak with warm, gentle reassurance.” Select a speaker and device, then use **Install runtime** and **Download model**. The optional 0.6B model uses its speaker's default delivery. Qwen models require substantially more memory and can be slow on CPU. CUDA uses a separate PyTorch installation and requires a supported NVIDIA GPU and driver. [Qwen3-TTS model and voice instructions](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)
+
+**Preview voice** uses the voice settings currently shown in the form. **Apply settings** saves them for regular use. Quack shows the active setup step and model download bytes when reported. If setup fails, use **Retry**, **Open log**, or **Copy log**. Setup diagnostics are stored locally in `data/setup.log` and exclude conversation and notebook contents.
+
+Use **Settings → Setup options** to turn off automatic Ollama checks, detailed progress and retry, local logging, microphone tests, or voice previews individually. These choices are saved on this PC. Quack only opens a test microphone or loads a preview voice when you start that test. Your current chat, Whisper, and speech models stay selected until you change them.
 
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 

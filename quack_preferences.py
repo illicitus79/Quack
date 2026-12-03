@@ -1,18 +1,31 @@
+import os
 import queue
 import threading
 import tkinter as tk
 from dataclasses import fields
+from functools import partial
 from tkinter import ttk
 
-from quack_audio import playback_ready, transcription_ready
+from quack_audio import Microphone, Speech, playback_ready, transcription_ready
 from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, STYLES, Settings
 from quack_models import (
     PIPER_VOICES, WHISPER_MODELS, download_piper, download_qwen, download_whisper,
     install_qwen_runtime, piper_choices, piper_voices, qwen_downloaded, qwen_runtime_ready,
     whisper_choices, whisper_path,
 )
-from quack_theme import BODY, INK, LIGHT_ACCENT, MUTED, PAPER, SOFT
+from quack_playback import ReplyPlayback
+from quack_setup import SETUP_LOG, log_setup, safe_detail
+from quack_theme import BODY, BORDER, INK, LIGHT_ACCENT, MUTED, PAPER, SOFT, WHITE
 from quack_wake import WakeGate
+
+
+SETUP_OPTIONS = {
+    "setup_check_ollama": "Check Ollama when Settings opens",
+    "setup_show_progress": "Show detailed setup progress and Retry",
+    "setup_write_log": "Write a local setup log",
+    "setup_test_microphone": "Enable the microphone test",
+    "setup_preview_voice": "Enable voice previews",
+}
 
 
 class Preferences:
@@ -25,25 +38,37 @@ class Preferences:
         }
         self.music_enabled = tk.BooleanVar(owner.root, original.awake_music)
         self.music_volume = tk.IntVar(owner.root, original.awake_music_volume)
+        self.setup_options = {
+            field: tk.BooleanVar(owner.root, getattr(original, field)) for field in SETUP_OPTIONS
+        }
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=14)
         self.window.title("Quack · Settings")
-        self.window.geometry("650x580")
-        self.window.minsize(550, 525)
+        self.window.geometry("820x640")
+        self.window.minsize(760, 620)
         self.window.transient(owner.root)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _event: self.close())
         self.events = queue.Queue()
+        self.combos = []
         self.working = False
+        self.checking_ollama = False
+        self.stop_audio = None
+        self.retry = None
+        self.chat_models = None
+        self.chat_offline = False
         self.status = tk.StringVar(self.window)
         self.build()
         self.window.grab_set()
         self.poll_timer = self.window.after(100, self.poll)
-        self.refresh_models()
+        if original.setup_check_ollama:
+            self.refresh_models()
 
     def build(self):
         tk.Label(self.window, text="Settings", font=("Georgia", 22, "bold"), bg=PAPER, fg=INK).pack(anchor="w", pady=(0, 8))
         tabs = ttk.Notebook(self.window)
         tabs.pack(fill="both", expand=True)
+        center = self.tab(tabs, "Model & audio")
+        self.build_center(center)
         listening = self.tab(tabs, "Wake & sleep")
         self.entry(listening, 0, "Wake phrase", "wake_phrase")
         self.entry(listening, 1, "Sleep phrase", "sleep_phrase")
@@ -62,48 +87,94 @@ class Preferences:
         self.music_scale.grid(row=5, column=1, sticky="w")
         self.note(listening, 6, "Music plays between turns and pauses when you speak or Quack replies.")
 
-        models = self.tab(tabs, "Assistant & microphone")
-        self.chat_menu = self.combo(models, 0, "Ollama assistant", "chat_model", (self.vars["chat_model"].get(),))
-        self.refresh_button = self.owner.button(models, "Refresh Ollama models", self.refresh_models)
-        self.refresh_button.grid(row=1, column=1, sticky="w", pady=(0, 8))
-        self.note(models, 2, "Quack lists local models already installed in Ollama. Use ollama pull to add others, then refresh this list.")
-        self.whisper_menu = self.combo(models, 3, "Whisper transcription", "whisper_model", whisper_choices())
-        self.combo(models, 4, "Whisper device", "whisper_device", ("CPU", "CUDA"))
-        self.whisper_button = self.owner.button(models, "Download Whisper model", self.download_selected_whisper)
-        self.whisper_button.grid(row=5, column=1, sticky="w", pady=(0, 5))
-        self.whisper_status = self.note(models, 6, "")
-
-        voice = self.tab(tabs, "Voice & expression")
-        self.combo(voice, 0, "Speech model", "speech_engine", SPEECH_ENGINES)
-        self.piper_panel = tk.Frame(voice, bg=PAPER)
-        self.piper_panel.columnconfigure(1, weight=1)
-        self.piper_panel.grid(row=1, column=0, columnspan=2, sticky="ew")
-        self.piper_menu = self.combo(self.piper_panel, 0, "Piper voice", "piper_voice", piper_choices())
-        self.piper_button = self.owner.button(self.piper_panel, "Download Piper voice", self.download_selected_piper)
-        self.piper_button.grid(row=1, column=1, sticky="w", pady=(0, 5))
-        self.piper_status = self.note(self.piper_panel, 2, "")
-
-        self.qwen_panel = tk.Frame(voice, bg=PAPER)
-        self.qwen_panel.columnconfigure(1, weight=1)
-        self.qwen_panel.grid(row=1, column=0, columnspan=2, sticky="ew")
-        self.combo(self.qwen_panel, 0, "Qwen speaker", "qwen_speaker", SPEAKERS)
-        self.combo(self.qwen_panel, 1, "Qwen device", "qwen_device", ("CPU", "CUDA"))
-        self.style_menu = self.combo(self.qwen_panel, 2, "Voice style", "style", tuple(STYLES))
-        self.style_entry = self.entry(self.qwen_panel, 3, "Custom instruction", "custom_style")
-        self.runtime_button = self.owner.button(self.qwen_panel, "Install Qwen runtime", self.install_runtime)
-        self.runtime_button.grid(row=4, column=0, sticky="w", pady=(0, 5))
-        self.qwen_button = self.owner.button(self.qwen_panel, "Download Qwen model", self.download_selected_qwen)
-        self.qwen_button.grid(row=4, column=1, sticky="w", pady=(0, 5))
-        self.qwen_status = self.note(self.qwen_panel, 5, "")
+        options = self.tab(tabs, "Setup options")
+        self.option_buttons = []
+        for row, (field, label) in enumerate(SETUP_OPTIONS.items()):
+            button = tk.Checkbutton(options, text=label, variable=self.setup_options[field], command=self.sync,
+                                    bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
+            button.grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
+            self.option_buttons.append(button)
+        self.note(options, len(SETUP_OPTIONS), "You can still refresh models and install them manually. Audio tests open the microphone or load the voice only when you start a test.")
 
         footer = tk.Frame(self.window, bg=PAPER)
-        footer.pack(fill="x", pady=(8, 0))
-        tk.Label(footer, textvariable=self.status, bg=PAPER, fg=MUTED, font=BODY,
-                 justify="left", anchor="w", wraplength=575).pack(fill="x", pady=(0, 6))
+        footer.pack(side="bottom", fill="x", pady=(10, 0), before=tabs)
+        self.progress = ttk.Progressbar(footer, mode="determinate")
+        self.progress.pack(fill="x")
+        status_label = tk.Label(footer, textvariable=self.status, bg=PAPER, fg=INK, font=BODY,
+                                justify="left", anchor="w")
+        status_label.pack(fill="x", pady=(6, 8))
+        status_label.bind("<Configure>", lambda event: status_label.configure(wraplength=event.width - 4))
+        self.retry_button = self.owner.button(footer, "Retry", self.retry_action)
+        self.retry_button.pack(side="left")
+        self.log_button = self.owner.button(footer, "Open log", self.open_log)
+        self.log_button.pack(side="left", padx=(8, 0))
+        self.copy_button = self.owner.button(footer, "Copy log", self.copy_log)
+        self.copy_button.pack(side="left", padx=(8, 0))
         self.save_button = self.owner.button(footer, "Apply settings", self.apply, filled=True)
         self.save_button.pack(side="right")
         self.owner.button(footer, "Close", self.close).pack(side="right", padx=(0, 8))
         self.sync()
+
+    def build_center(self, center):
+        center.columnconfigure(0, weight=1, uniform="model_cards")
+        center.columnconfigure(1, weight=1, uniform="model_cards")
+        left = tk.Frame(center, bg=PAPER)
+        left.grid(row=0, column=0, sticky="new", padx=(0, 7))
+        chat = self.card(left, "Ollama assistant")
+        self.chat_status = self.note(chat, 1, "Checking Ollama…")
+        self.chat_menu = self.combo(chat, 2, "Chat model", "chat_model", (self.vars["chat_model"].get(),))
+        self.refresh_button = self.actions(chat, 3, ("Refresh models", self.refresh_models))[0]
+
+        microphone = self.card(left, "Whisper & microphone")
+        self.whisper_status = self.note(microphone, 1, "")
+        self.whisper_menu = self.combo(microphone, 2, "Whisper model", "whisper_model", whisper_choices())
+        self.combo(microphone, 3, "Whisper device", "whisper_device", ("CPU", "CUDA"))
+        self.whisper_button, self.mic_button = self.actions(
+            microphone, 4, ("Download model", self.download_selected_whisper), ("Test microphone", self.test_microphone),
+        )
+
+        right = tk.Frame(center, bg=PAPER)
+        right.grid(row=0, column=1, sticky="new", padx=(7, 0))
+        voice = self.card(right, "Speech & expression")
+        self.voice_status = self.note(voice, 1, "")
+        self.combo(voice, 2, "Speech model", "speech_engine", SPEECH_ENGINES)
+        self.piper_panel = tk.Frame(voice, bg=WHITE)
+        self.piper_panel.columnconfigure(1, weight=1)
+        self.piper_panel.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.piper_menu = self.combo(self.piper_panel, 0, "Piper voice", "piper_voice", piper_choices())
+        self.piper_button = self.actions(self.piper_panel, 1, ("Download voice", self.download_selected_piper))[0]
+
+        self.qwen_panel = tk.Frame(voice, bg=WHITE)
+        self.qwen_panel.columnconfigure(1, weight=1)
+        self.qwen_panel.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.combo(self.qwen_panel, 0, "Qwen speaker", "qwen_speaker", SPEAKERS)
+        self.combo(self.qwen_panel, 1, "Qwen device", "qwen_device", ("CPU", "CUDA"))
+        self.style_menu = self.combo(self.qwen_panel, 2, "Voice style", "style", tuple(STYLES))
+        self.style_entry = self.entry(self.qwen_panel, 3, "Custom instruction", "custom_style")
+        self.runtime_button, self.qwen_button = self.actions(
+            self.qwen_panel, 4, ("Install runtime", self.install_runtime), ("Download model", self.download_selected_qwen),
+        )
+        self.preview_button = self.actions(voice, 4, ("Preview voice", self.preview_voice))[0]
+
+    def actions(self, parent, row, *actions):
+        frame = tk.Frame(parent, bg=WHITE)
+        frame.grid(row=row, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        buttons = []
+        for label, command in actions:
+            button = self.owner.button(frame, label, command)
+            button.pack(side="left", padx=(0, 6))
+            buttons.append(button)
+        return buttons
+
+    @staticmethod
+    def card(parent, title):
+        frame = tk.Frame(parent, bg=WHITE, padx=12, pady=8, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="x", pady=(0, 8))
+        frame.columnconfigure(1, weight=1)
+        tk.Label(frame, text=title, bg=WHITE, fg=INK, font=(BODY[0], 12, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w",
+        )
+        return frame
 
     def tab(self, tabs, title):
         frame = tk.Frame(tabs, bg=PAPER, padx=14, pady=13)
@@ -113,111 +184,282 @@ class Preferences:
 
     @staticmethod
     def label(parent, row, label):
-        tk.Label(parent, text=label, bg=PAPER, fg=INK, font=BODY).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=6)
+        tk.Label(parent, text=label, bg=parent["bg"], fg=INK, font=BODY).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
 
     def entry(self, parent, row, label, field):
         self.label(parent, row, label)
         widget = ttk.Entry(parent, textvariable=self.vars[field])
-        widget.grid(row=row, column=1, sticky="ew", pady=6)
+        widget.grid(row=row, column=1, sticky="ew", pady=4)
         return widget
 
     def combo(self, parent, row, label, field, choices):
         self.label(parent, row, label)
-        widget = ttk.Combobox(parent, textvariable=self.vars[field], values=choices, state="readonly")
-        widget.grid(row=row, column=1, sticky="ew", pady=6)
-        widget.bind("<<ComboboxSelected>>", lambda _event: self.sync())
+        widget = ttk.Combobox(parent, textvariable=self.vars[field], values=choices, state="readonly", width=20)
+        widget.grid(row=row, column=1, sticky="ew", pady=4)
+        widget.bind("<<ComboboxSelected>>", self.selection_changed)
+        self.combos.append(widget)
         return widget
 
     @staticmethod
     def note(parent, row, text):
-        label = tk.Label(parent, text=text, bg=PAPER, fg=MUTED, font=BODY, anchor="w", justify="left", wraplength=500)
-        label.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(2, 10))
+        color = parent["bg"]
+        label = tk.Label(parent, text=text, bg=color, fg=MUTED, font=BODY, anchor="w", justify="left",
+                         wraplength=300 if color == WHITE else 500)
+        label.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(2, 6))
         return label
 
     def draft(self):
         return Settings(
             **{key: var.get().strip() for key, var in self.vars.items()},
+            **{key: var.get() for key, var in self.setup_options.items()},
             awake_music=self.music_enabled.get(), awake_music_volume=self.music_volume.get(),
         )
 
     def sync(self):
         settings = self.draft()
         self.music_scale.configure(state="normal" if settings.awake_music else "disabled")
+        available = "disabled" if self.working else "normal"
+        for combo in self.combos:
+            combo.configure(state="disabled" if self.working else "readonly")
+        for button in self.option_buttons:
+            button.configure(state=available)
+        self.refresh_button.configure(state=available)
+        self.mic_button.configure(state=available if settings.setup_test_microphone else "disabled")
+        self.save_button.configure(state=available)
+        self.retry_button.configure(state=available if self.retry else "disabled")
+        for button in (self.log_button, self.copy_button):
+            button.configure(state="normal" if SETUP_LOG.is_file() else "disabled")
+
+        if self.chat_offline:
+            chat_state = "Ollama unavailable. Start Ollama, then refresh."
+        elif self.chat_models is None:
+            chat_state = "Checking Ollama…" if self.working and self.checking_ollama else "Refresh models to check Ollama."
+        elif settings.chat_model in self.chat_models:
+            chat_state = "Ollama connected · Model ready"
+        else:
+            chat_state = "Ollama connected · Selected model missing. Pull it in Ollama, then refresh."
+        self.chat_status.configure(text=chat_state)
+
         whisper_present = whisper_path(settings.whisper_model) is not None
-        self.whisper_status.configure(text="Transcription model installed." if whisper_present else "This transcription model needs a download.")
-        self.whisper_button.configure(state="normal" if not self.working and not whisper_present and settings.whisper_model in WHISPER_MODELS else "disabled")
-        self.refresh_button.configure(state="disabled" if self.working else "normal")
-        self.save_button.configure(state="disabled" if self.working else "normal")
+        if transcription_ready(settings):
+            whisper_state = f"Model installed · {settings.whisper_device} selected"
+        elif whisper_present:
+            whisper_state = "Model installed · Audio dependencies missing"
+        else:
+            whisper_state = "Whisper model needs a download."
+        self.whisper_status.configure(text=whisper_state)
+        self.whisper_button.configure(state=available if not whisper_present and settings.whisper_model in WHISPER_MODELS else "disabled")
+        voice_ready = playback_ready(settings)
+        self.preview_button.configure(state=available if voice_ready and settings.setup_preview_voice else "disabled")
         if settings.speech_engine == PIPER_ENGINE:
             self.qwen_panel.grid_remove()
             self.piper_panel.grid()
             present = settings.piper_voice in piper_voices()
-            self.piper_status.configure(text="Piper voice installed." if present else "This Piper voice needs a download.")
-            self.piper_button.configure(state="normal" if not self.working and not present and settings.piper_voice in PIPER_VOICES else "disabled")
+            self.piper_button.configure(state=available if not present and settings.piper_voice in PIPER_VOICES else "disabled")
+            state = "Piper ready · CPU" if voice_ready else "Piper runtime missing" if present else "Piper voice needs a download."
+            self.voice_status.configure(text=state)
             return
         self.piper_panel.grid_remove()
         self.qwen_panel.grid()
         expressive = settings.speech_engine == EXPRESSIVE_ENGINE
-        self.style_menu.configure(state="readonly" if expressive else "disabled")
-        self.style_entry.configure(state="normal" if expressive and settings.style == "Custom" else "disabled")
+        self.style_menu.configure(state="readonly" if expressive and not self.working else "disabled")
+        self.style_entry.configure(state=available if expressive and settings.style == "Custom" else "disabled")
         runtime = qwen_runtime_ready(settings.qwen_device)
         model = qwen_downloaded(settings.speech_engine)
-        self.runtime_button.configure(state="disabled" if self.working or runtime else "normal")
-        self.qwen_button.configure(state="disabled" if self.working or model else "normal")
-        hint = "Qwen 1.7B accepts a style or a custom emotion instruction." if expressive else "Qwen 0.6B uses the selected speaker’s default style."
-        self.qwen_status.configure(text=hint + (" Runtime and model are ready." if runtime and model else " Install its runtime and download the model before applying."))
+        self.runtime_button.configure(state="disabled" if runtime else available)
+        self.qwen_button.configure(state="disabled" if model else available)
+        runtime_state = f"{settings.qwen_device} runtime ready" if runtime else f"{settings.qwen_device} runtime missing"
+        model_state = "Model ready" if model else "Model missing"
+        self.voice_status.configure(text=f"{runtime_state} · {model_state}")
 
-    def run(self, status, task, update_models=False):
+    def selection_changed(self, _event):
+        if self.retry is not None:
+            self.retry = None
+            self.status.set("")
+        self.sync()
+
+    def show_progress(self, message, current=None, total=None, unit="bytes"):
+        if total:
+            if str(self.progress["mode"]) == "indeterminate":
+                self.progress.stop()
+            self.progress.configure(mode="determinate", maximum=total, value=min(current, total))
+            if unit == "bytes":
+                message += f" · {current / 1024**2:,.1f} / {total / 1024**2:,.1f} MiB"
+        elif str(self.progress["mode"]) != "indeterminate":
+            self.progress.configure(mode="indeterminate", maximum=100, value=0)
+            self.progress.start(16)
+        self.status.set(message)
+
+    def run(self, status, task, *, update_models=False, stop_audio=None):
         if self.working:
             return
         self.working = True
-        self.status.set(status)
+        self.checking_ollama = update_models
+        self.stop_audio = stop_audio
+        self.retry = None
+        show_progress = self.setup_options["setup_show_progress"].get()
+        logger = log_setup if self.setup_options["setup_write_log"].get() else None
+        if show_progress or stop_audio:
+            self.show_progress(status)
+        else:
+            self.status.set(status)
         self.sync()
 
+        def report(message, current=None, total=None, unit="bytes"):
+            if show_progress or stop_audio:
+                self.events.put(("progress", (message, current, total, unit)))
+
         def worker():
+            if logger:
+                logger(status)
             try:
-                self.events.put((True, task(), update_models))
+                result = task(report if show_progress or stop_audio else None)
             except Exception as error:
-                self.events.put((False, str(error), False))
+                detail = safe_detail(error) or type(error).__name__
+                if logger:
+                    logger(f"{status} failed: {type(error).__name__}: {detail}")
+                retry = None
+                if show_progress and stop_audio is None:
+                    retry = lambda: self.run(status, task, update_models=update_models)
+                self.events.put(("result", (False, detail, update_models, retry)))
+            else:
+                message = f"Found {len(result)} local Ollama models." if update_models else result
+                if logger:
+                    logger(message)
+                self.events.put(("result", (True, result, update_models, None)))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
-        try:
-            success, result, models = self.events.get_nowait()
-        except queue.Empty:
-            pass
-        else:
+        while True:
+            try:
+                kind, event = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                self.show_progress(*event)
+                continue
+            success, result, models, self.retry = event
             self.working = False
+            self.checking_ollama = False
+            self.stop_audio = None
+            self.progress.stop()
+            show_progress = self.setup_options["setup_show_progress"].get()
+            self.progress.configure(mode="determinate", maximum=100, value=100 if success and show_progress else 0)
             if models:
-                self.chat_menu.configure(values=tuple(dict.fromkeys((*result, self.vars["chat_model"].get()))))
+                self.chat_offline = not success
+                if success:
+                    self.chat_models = result
+                    choices = tuple(dict.fromkeys((*result, self.vars["chat_model"].get())))
+                    self.chat_menu.configure(values=choices)
+                    result = f"Found {len(result)} local Ollama models."
             self.whisper_menu.configure(values=whisper_choices())
             self.piper_menu.configure(values=piper_choices())
-            self.status.set(("Ollama model list refreshed." if models else "Setup complete.") if success else result)
+            if not success:
+                result = " ".join(result.split())
+                if len(result) > 180:
+                    result = result[:179] + "…"
+            self.status.set(result)
             self.sync()
-            if self.window.state() == "withdrawn":
-                self.close()
-                return
         self.poll_timer = self.window.after(100, self.poll)
 
     def refresh_models(self):
-        self.run("Reading installed Ollama models…", self.owner.chat.list_models, update_models=True)
+        self.run("Checking Ollama and its installed models…", lambda _report: self.owner.chat.list_models(), update_models=True)
+
+    def retry_action(self):
+        if not self.working and self.retry is not None:
+            self.retry()
+
+    def open_log(self):
+        try:
+            os.startfile(SETUP_LOG)
+        except OSError as error:
+            self.status.set(f"Could not open the setup log. {error.strerror or error}")
+
+    def copy_log(self):
+        try:
+            log = SETUP_LOG.read_text(encoding="utf-8")
+            self.window.clipboard_clear()
+            self.window.clipboard_append(log)
+        except (OSError, tk.TclError) as error:
+            self.status.set(f"Could not copy the setup log. {error}")
+        else:
+            if not self.working:
+                self.status.set("Setup log copied.")
 
     def download_selected_whisper(self):
         model = self.vars["whisper_model"].get()
-        self.run(f"Downloading Whisper {model}…", lambda: download_whisper(model))
+        self.setup_action(f"Downloading Whisper {model}…", download_whisper, model, f"Whisper {model} is ready.")
 
     def download_selected_piper(self):
         voice = self.vars["piper_voice"].get()
-        self.run(f"Downloading Piper {voice}…", lambda: download_piper(voice))
+        self.setup_action(f"Downloading Piper {voice}…", download_piper, voice, f"Piper {voice} is ready.")
 
     def install_runtime(self):
         device = self.vars["qwen_device"].get()
-        self.run(f"Installing the Qwen {device} runtime. This may take several minutes…", lambda: install_qwen_runtime(device))
+        logger = log_setup if self.setup_options["setup_write_log"].get() else None
+        install = partial(install_qwen_runtime, log=logger)
+        self.setup_action(f"Installing the Qwen {device} runtime…", install, device, f"Qwen {device} runtime is ready.")
 
     def download_selected_qwen(self):
         engine = self.vars["speech_engine"].get()
-        self.run(f"Downloading {engine}. This may take several minutes…", lambda: download_qwen(engine))
+        self.setup_action(f"Downloading {engine}…", download_qwen, engine, f"{engine} is ready.")
+
+    def setup_action(self, status, action, selection, message):
+        def task(report):
+            action(selection, report=report)
+            return message
+
+        self.run(status, task)
+
+    def test_microphone(self):
+        if not self.setup_options["setup_test_microphone"].get():
+            return
+        stop = threading.Event()
+
+        def task(report):
+            microphone = Microphone()
+            try:
+                microphone.start(on_audio=lambda _samples: None)
+                for _ in range(30):
+                    if stop.wait(0.1):
+                        return "Microphone test stopped."
+                    report("Speak now · Microphone input level", microphone.level, 32768, "level")
+            finally:
+                microphone.close()
+            if microphone.peak < 164:
+                return "No clear input detected. Check the default microphone in Windows Sound settings."
+            return f"Microphone signal detected · Peak {microphone.peak / 32768:.0%}."
+
+        self.run("Opening the default microphone…", task, stop_audio=stop.set)
+
+    def preview_voice(self):
+        settings = self.draft()
+        if not settings.setup_preview_voice:
+            return
+        if not playback_ready(settings):
+            self.status.set("Install the selected speech model and runtime first.")
+            return
+        if settings.speech_engine == EXPRESSIVE_ENGINE and settings.style == "Custom" and not settings.custom_style:
+            self.status.set("Enter a custom voice instruction or select a preset style.")
+            self.style_entry.focus_set()
+            return
+        playback = ReplyPlayback()
+
+        def task(report):
+            speech = Speech(settings)
+            text = "Hi, I'm Quack. Glad you're here. This is how my voice sounds."
+            try:
+                wav = speech.to_wav(text)
+                if not playback.stopped.is_set():
+                    report("Playing the voice preview…")
+                    playback.play(wav, text)
+                return "Voice preview stopped." if playback.stopped.is_set() else "Voice preview complete."
+            finally:
+                playback.finish()
+                speech.close()
+
+        self.run("Generating a preview with the selected voice…", task, stop_audio=lambda: playback.command("stop"))
 
     def apply(self):
         if self.working:
@@ -250,6 +492,10 @@ class Preferences:
         self.window.grab_set()
 
     def close(self):
+        if self.stop_audio is not None:
+            self.stop_audio()
+            self.status.set("Stopping the audio test…")
+            return
         was_active = self.owner.settings_active
         self.owner.settings_active = False
         if self.working:

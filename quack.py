@@ -1,5 +1,7 @@
+import os
 import queue
 import sqlite3
+import sys
 import threading
 import time
 import tkinter as tk
@@ -1158,7 +1160,19 @@ class NotebookWindow:
             self.change(lambda: self.notebook.remove_list_item(self.list_title, item.body))
 
 
-if __name__ == "__main__":
+def main():
+    # pythonw has no console streams, but download libraries write progress to them.
+    if sys.stdout is None or sys.stderr is None:
+        fallback = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = fallback
+        if sys.stderr is None:
+            sys.stderr = fallback
+
     root = tk.Tk()
     Quack(root)
     root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

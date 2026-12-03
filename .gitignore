@@ -1,5 +1,6 @@
 # Local runtime and model downloads
 /.venv/
+/venv/
 /.venv-expressive/
 /models/
 

@@ -1,0 +1,312 @@
+import math
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+
+
+PLANNER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    body TEXT NOT NULL,
+    body_key TEXT NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    due_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    body TEXT NOT NULL,
+    body_key TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'dismissed', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS reminders_state_due ON reminders(state, due_at);
+"""
+
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DAY = rf"(?:today|tomorrow|(?:next )?(?:{'|'.join(WEEKDAYS)})|\d{{4}}-\d{{2}}-\d{{2}})"
+DATE_AND_TIME = re.compile(rf"(?:on )?({DAY})\s+(?:at\s+)?(.+)")
+SCHEDULE_WORD = re.compile(rf"\b(?:due\s+|in\s+|at\s+|(?:on\s+)?{DAY}(?=\s|$))", re.IGNORECASE)
+SMALL_NUMBERS = dict(zip(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+    range(20),
+))
+TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+DURATIONS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800}
+DURATION_PART = re.compile(r"(.+?)\s+(seconds?|minutes?|hours?|days?|weeks?)\b")
+TIME_HELP = "Give me a time such as ‘in 10 minutes,’ ‘tomorrow at 9 AM,’ or ‘Friday at 17:30.’"
+
+
+def _key(value):
+    return " ".join(value.split()).casefold()
+
+
+def _number(value):
+    if value.isascii() and value.isdecimal() and len(value) <= 5:
+        return int(value)
+    if value in {"a", "an"}:
+        return 1
+    if value in SMALL_NUMBERS:
+        return SMALL_NUMBERS[value]
+    tens, _, units = value.replace("-", " ").partition(" ")
+    if tens in TENS and (not units or 0 < SMALL_NUMBERS.get(units, 0) < 10):
+        return TENS[tens] + SMALL_NUMBERS.get(units, 0)
+    raise ValueError(TIME_HELP)
+
+
+def _duration(source):
+    seconds = 0
+    end = 0
+    for match in DURATION_PART.finditer(source):
+        amount, unit = match.groups()
+        amount = amount.strip(" ,").removeprefix("and ")
+        seconds += _number(amount) * DURATIONS[unit.rstrip("s")]
+        end = match.end()
+    if end != len(source):
+        raise ValueError(TIME_HELP)
+    if not seconds:
+        raise ValueError("Choose a time in the future.")
+    return seconds
+
+
+def _clock(source):
+    if source in {"noon", "midnight"}:
+        return time(12 if source == "noon" else 0)
+    match = re.fullmatch(r"(.+?)(?:\s*([ap]m))?", source)
+    if match is None:
+        raise ValueError(TIME_HELP)
+    clock, meridiem = match.groups()
+    hour_source, separator, minute_source = clock.strip().removesuffix(" o'clock").partition(":")
+    if separator:
+        hour, minute = _number(hour_source.strip()), _number(minute_source.strip())
+    else:
+        try:
+            hour, minute = _number(hour_source), 0
+        except ValueError:
+            hour_source, _, minute_source = hour_source.partition(" ")
+            hour, minute = _number(hour_source), _number(minute_source.removeprefix("oh "))
+    if meridiem:
+        if not 1 <= hour <= 12:
+            raise ValueError(TIME_HELP)
+        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError(TIME_HELP)
+    return time(hour, minute)
+
+
+def parse_when(source, *, now=None):
+    """Return a UTC timestamp from a relative duration or a local calendar time."""
+    now = datetime.now() if now is None else now
+    source = _key(source.strip(" ,.!?")).removeprefix("due ")
+    source = re.sub(r"\b([ap])\s*\.?\s*m\.?(?=\s|$)", r"\1m", source)
+    if source.startswith("in "):
+        return math.ceil(now.timestamp() + _duration(source[3:]))
+
+    dated = DATE_AND_TIME.fullmatch(source)
+    day, clock = dated.groups() if dated else (None, source.removeprefix("at "))
+    local_time = _clock(clock)
+    today = now.date()
+    target = today
+    weekday = day.removeprefix("next ") if day else ""
+    if day == "tomorrow":
+        target += timedelta(days=1)
+    elif weekday in WEEKDAYS:
+        offset = (WEEKDAYS.index(weekday) - today.weekday()) % 7
+        target += timedelta(days=offset or (7 if day.startswith("next ") else 0))
+    elif day and day != "today":
+        try:
+            target = date.fromisoformat(day)
+        except ValueError as error:
+            raise ValueError(TIME_HELP) from error
+    candidate = datetime.combine(target, local_time, tzinfo=now.tzinfo)
+    if candidate <= now and day is None:
+        candidate += timedelta(days=1)
+    elif candidate <= now and weekday in WEEKDAYS:
+        candidate += timedelta(days=7)
+    if candidate <= now:
+        raise ValueError("Choose a time in the future.")
+    timestamp = int(candidate.timestamp())
+    if datetime.fromtimestamp(timestamp, tz=now.tzinfo).replace(fold=candidate.fold) != candidate:
+        raise ValueError("That local time is skipped by the clock change. Choose another time.")
+    return timestamp
+
+
+def format_when(timestamp):
+    value = datetime.fromtimestamp(timestamp)
+    year = f", {value.year}" if value.year != datetime.now().year else ""
+    return f"{value:%A, %B} {value.day}{year} at {value.hour % 12 or 12}:{value:%M %p}"
+
+
+def _scheduled_body(body):
+    for match in SCHEDULE_WORD.finditer(body):
+        title = body[:match.start()].rstrip(" ,:")
+        if not title:
+            continue
+        try:
+            return title, parse_when(body[match.start():])
+        except ValueError as error:
+            if match.group().casefold().startswith("due ") or str(error) != TIME_HELP:
+                raise
+            if re.match(rf"(?:on )?{DAY}\s+at\b", _key(body[match.start():])):
+                raise
+    return body.strip(), None
+
+
+@dataclass(frozen=True)
+class Task:
+    id: int
+    body: str
+    completed: bool
+    due_at: int | None
+
+
+@dataclass(frozen=True)
+class Reminder:
+    id: int
+    body: str
+    due_at: int
+
+
+class Planner:
+    def __init__(self, connect):
+        self.connect = connect
+
+    def tasks(self, completed=None):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT id, body, completed, due_at FROM tasks
+                WHERE :status IS NULL OR completed = :status
+                ORDER BY completed, due_at IS NULL, due_at, id
+            """, {"status": completed})
+            return [Task(number, body, bool(done), due) for number, body, done, due in rows]
+
+    def add_task(self, body, due_at=None):
+        body = body.strip()
+        if not body:
+            raise ValueError("What is the task?")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT id FROM tasks WHERE body_key = ? AND due_at IS ? AND completed = 0", (_key(body), due_at)).fetchone()
+            if row is not None:
+                return row[0], False
+            result = db.execute("INSERT INTO tasks (body, body_key, due_at) VALUES (?, ?, ?)", (body, _key(body), due_at))
+            return result.lastrowid, True
+
+    def add_task_from_text(self, text):
+        body, due = _scheduled_body(text)
+        number, created = self.add_task(body, due)
+        return number, created, body, due
+
+    def set_task_completed(self, reference, completed):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            number, body = self._matching_entry(db, reference, reminder=False)
+            db.execute("UPDATE tasks SET completed = ? WHERE id = ?", (completed, number))
+            return number, body
+
+    def reminders(self, *, through=None):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT id, body, due_at FROM reminders
+                WHERE state = 'pending' AND (:through IS NULL OR due_at <= :through)
+                ORDER BY due_at, id
+            """, {"through": through})
+            return [Reminder(*row) for row in rows]
+
+    def add_reminder(self, body, due_at):
+        body = body.strip()
+        if not body:
+            raise ValueError("What should I remind you about?")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT id FROM reminders WHERE body_key = ? AND due_at = ? AND state = 'pending'", (_key(body), due_at)).fetchone()
+            if row is not None:
+                return row[0]
+            return db.execute("INSERT INTO reminders (body, body_key, due_at) VALUES (?, ?, ?)", (body, _key(body), due_at)).lastrowid
+
+    def cancel_reminder(self, reference):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            number, body = self._matching_entry(db, reference, reminder=True)
+            db.execute("UPDATE reminders SET state = 'cancelled' WHERE id = ?", (number,))
+            return number, body
+
+    def dismiss_reminders(self, numbers):
+        with self.connect() as db:
+            db.executemany("UPDATE reminders SET state = 'dismissed' WHERE id = ? AND state = 'pending'", ((number,) for number in numbers))
+
+    @staticmethod
+    def _matching_entry(db, reference, *, reminder):
+        label = "reminder" if reminder else "task"
+        query = "SELECT id, body FROM reminders WHERE state = 'pending' AND" if reminder else "SELECT id, body FROM tasks WHERE"
+        key = _key(str(reference)).removeprefix("number ").removeprefix("#")
+        if key.isdecimal():
+            rows = db.execute(f"{query} id = ?", (key,)).fetchall()
+        else:
+            rows = db.execute(f"{query} body_key = ?", (key,)).fetchall()
+            if not rows:
+                try:
+                    number = _number(key)
+                except ValueError:
+                    pass
+                else:
+                    rows = db.execute(f"{query} id = ?", (number,)).fetchall()
+        if not rows:
+            raise LookupError(f"I couldn’t find that {label}. Say ‘Show my {label}s’ to see their numbers.")
+        if len(rows) > 1:
+            numbers = ", ".join(str(row[0]) for row in rows)
+            raise LookupError(f"That matches {label} numbers {numbers}. Which number did you mean?")
+        return rows[0]
+
+    def reply(self, text):
+        try:
+            return self._reply(text)
+        except (ValueError, LookupError) as error:
+            return str(error)
+
+    def _reply(self, text):
+        reminder = re.fullmatch(r"(?:remind me|(?:set|add|create) (?:a )?reminder)(?:\s+(.+))?", text, re.IGNORECASE)
+        if reminder:
+            message = reminder[1] or ""
+            timing = re.fullmatch(r"(.+?)\s+(?:to|about)\s+(.+)", message, re.IGNORECASE)
+            if timing and not message.casefold().startswith(("to ", "about ")):
+                due, body = parse_when(re.sub(r"^for\s+", "", timing[1], flags=re.IGNORECASE)), timing[2]
+            else:
+                body, due = _scheduled_body(re.sub(r"^(?:to|about)\s+", "", message, flags=re.IGNORECASE))
+            if due is None:
+                return TIME_HELP
+            number = self.add_reminder(body, due)
+            return f"Reminder {number} set for {format_when(due)}. {body}."
+
+        task = re.fullmatch(r"(?:(?:add|create|make) (?:a |new )?task(?:[:,]?\s+(?:to\s+)?(.+))?|add (.+?) to (?:my )?tasks)", text, re.IGNORECASE)
+        if task:
+            number, created, body, due = self.add_task_from_text(task[1] or task[2] or "")
+            note = f" Due {format_when(due)}." if due is not None else ""
+            return f"Added task {number}. {body}.{note}" if created else f"That’s already task {number}. {body}.{note}"
+
+        change = re.fullmatch(r"(?:(complete|finish|reopen|uncheck|cancel) (?:my |the )?(task|reminder) (.+)|mark (?:my |the )?task (.+?) (?:as )?(done|complete|completed|open|incomplete))", text, re.IGNORECASE)
+        if change:
+            verb, label, reference, marked, state = change.groups()
+            if label and label.casefold() == "reminder" and verb.casefold() == "cancel":
+                number, body = self.cancel_reminder(reference)
+                return f"Cancelled reminder {number}. {body}."
+            if marked or (label and label.casefold() == "task" and verb.casefold() != "cancel"):
+                completed = (state or verb).casefold() not in {"open", "incomplete", "reopen", "uncheck"}
+                number, body = self.set_task_completed(marked or reference, completed)
+                return f"{'Completed' if completed else 'Reopened'} task {number}. {body}."
+
+        listing = re.fullmatch(r"(?:(?:show(?: me)?|list|read) (?:all )?(?:my |the )?(?:(open|completed|upcoming) )?(tasks|reminders)|what (tasks|reminders) do i have)", text, re.IGNORECASE)
+        if listing:
+            label = (listing[2] or listing[3]).casefold()
+            status = (listing[1] or "").casefold()
+            if label == "reminders":
+                rows = self.reminders()
+                return "Your reminders.\n" + "\n".join(f"Reminder {r.id}. {r.body}, {format_when(r.due_at)}." for r in rows) if rows else "You have no pending reminders."
+            tasks = self.tasks(completed={"open": False, "completed": True}.get(status))
+            if not tasks:
+                return "No matching tasks."
+            lines = []
+            for task in tasks:
+                due = f", due {format_when(task.due_at)}" if task.due_at is not None else ""
+                lines.append(f"Task {task.id}. {task.body}{' (done)' if task.completed else ''}{due}.")
+            return "Your tasks.\n" + "\n".join(lines)
+        return None

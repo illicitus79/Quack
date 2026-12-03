@@ -4,6 +4,8 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from quack_planner import PLANNER_SCHEMA, Planner
+
 
 DATABASE = Path(__file__).resolve().parent / "data" / "notebook.sqlite3"
 UNCATEGORIZED = "Uncategorized"
@@ -67,8 +69,13 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("lists", rf"(?:{SHOW} (?:all )?{OWNER}(?:saved )?lists|what lists do i have)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?list (?:called|named) (.+)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?(\S.*?) list"),
+    ("rename_list", rf"rename {OWNER}(.+?) list to (.+)"),
+    ("rename_list", rf"rename {OWNER}list (?:called|named) (.+?) to (.+)"),
     ("add_items", rf"(?:add|put|append) (.+?) (?:to|on|onto|in) {OWNER}list (?:called|named) (.+)"),
     ("add_items", r"(?:add|put|append) (.+?) (?:to|on|onto|in) (?:(?:my|the|a) )?(.+?) list"),
+    ("remove_item", rf"(?:remove|delete) (.+?) from {LIST_REFERENCE}"),
+    ("rename_item", rf"(?:rename|change) (.+?) to (.+?) (?:on|in) {LIST_REFERENCE}"),
+    ("delete_list_help", rf"(?:delete|remove) {OWNER}(.+?) list"),
     ("complete_item", rf"(?:check off|cross off|complete) (.+?) (?:on|in|from) {LIST_REFERENCE}"),
     ("complete_item", rf"mark (.+?) (?:as )?(?:done|complete|completed) (?:on|in) {LIST_REFERENCE}"),
     ("reopen_item", rf"(?:uncheck|reopen) (.+?) (?:on|in|from) {LIST_REFERENCE}"),
@@ -124,6 +131,7 @@ class ListItem:
 class Notebook:
     def __init__(self, path=DATABASE):
         self.path = Path(path)
+        self.planner = Planner(self._connect)
 
     @contextmanager
     def _connect(self):
@@ -132,7 +140,7 @@ class Notebook:
             db.execute("PRAGMA foreign_keys = ON")
             db.create_function("casefold", 1, str.casefold)
             db.create_function("note_body", 1, _note_body)
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + PLANNER_SCHEMA)
             with db:
                 yield db
 
@@ -191,11 +199,34 @@ class Notebook:
             return [name for (name,) in db.execute("SELECT name FROM lists ORDER BY name_key")]
 
     def create_list(self, name):
+        name = _name(name)
+        if not name:
+            raise ValueError("Give the list a name.")
         with self._connect() as db:
             created = db.execute(
                 "INSERT OR IGNORE INTO lists (name, name_key) VALUES (?, ?)", (name, _key(name)),
             ).rowcount == 1
         return created
+
+    def rename_list(self, name, new_name):
+        new_name = _name(new_name)
+        if not new_name:
+            raise ValueError("Give the list a name.")
+        with self._connect() as db:
+            try:
+                result = db.execute("UPDATE lists SET name = ?, name_key = ? WHERE name_key = ?", (new_name, _key(new_name), _key(name)))
+            except sqlite3.IntegrityError as error:
+                raise ValueError(f"You already have a {new_name} list.") from error
+            if not result.rowcount:
+                raise LookupError(f"I couldn’t find a {name} list.")
+        return new_name
+
+    def delete_list(self, name):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            list_id, _ = self._get_list(db, name)
+            db.execute("DELETE FROM list_items WHERE list_id = ?", (list_id,))
+            db.execute("DELETE FROM lists WHERE id = ?", (list_id,))
 
     def add_items(self, name, items):
         added = []
@@ -234,30 +265,62 @@ class Notebook:
 
     def set_list_item_completed(self, name, item, completed):
         with self._connect() as db:
-            stored_list = db.execute("SELECT id, name FROM lists WHERE name_key = ?", (_key(name),)).fetchone()
-            if stored_list is None:
-                raise LookupError(f"I couldn’t find a {name} list.")
-            list_id, title = stored_list
-            stored_item = db.execute(
-                "SELECT id, body FROM list_items WHERE list_id = ? AND body_key = ?", (list_id, _key(item)),
-            ).fetchone()
-            if stored_item is None:
-                raise LookupError(f"I couldn’t find ‘{item}’ on your {title} list.")
-            item_id, body = stored_item
+            db.execute("BEGIN IMMEDIATE")
+            title, item_id, body = self._get_list_item(db, name, item)
             if completed:
                 result = db.execute("INSERT OR IGNORE INTO completed_list_items (item_id) VALUES (?)", (item_id,))
             else:
                 result = db.execute("DELETE FROM completed_list_items WHERE item_id = ?", (item_id,))
             return title, body, bool(result.rowcount)
 
+    def remove_list_item(self, name, item):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            title, item_id, body = self._get_list_item(db, name, item)
+            db.execute("DELETE FROM list_items WHERE id = ?", (item_id,))
+            return title, body
+
+    def rename_list_item(self, name, item, new_body):
+        new_body = _name(new_body)
+        if not new_body:
+            raise ValueError("Give the item a name.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            title, item_id, body = self._get_list_item(db, name, item)
+            try:
+                db.execute("UPDATE list_items SET body = ?, body_key = ? WHERE id = ?", (new_body, _key(new_body), item_id))
+            except sqlite3.IntegrityError as error:
+                raise ValueError(f"‘{new_body}’ is already on your {title} list.") from error
+            return title, body, new_body
+
+    @staticmethod
+    def _get_list(db, name):
+        row = db.execute("SELECT id, name FROM lists WHERE name_key = ?", (_key(name),)).fetchone()
+        if row is None:
+            raise LookupError(f"I couldn’t find a {name} list.")
+        return row
+
+    def _get_list_item(self, db, name, item):
+        list_id, title = self._get_list(db, name)
+        row = db.execute("SELECT id, body FROM list_items WHERE list_id = ? AND body_key = ?", (list_id, _key(item))).fetchone()
+        if row is None:
+            raise LookupError(f"I couldn’t find ‘{item}’ on your {title} list.")
+        return title, *row
+
     def reply(self, text, *, suggest_topic=None):
         original = _spoken_text(text)
         query = original.rstrip(".?!").strip().replace("’", "'")
+        planned = self.planner.reply(original.rstrip(".?!").strip())
+        if planned is not None:
+            return planned
         for action, pattern in COMMANDS:
             match = pattern.fullmatch(query)
             if match:
                 values = tuple(original[start:end] if start >= 0 else None for start, end in match.regs[1:])
-                return self._apply(action, values, original, suggest_topic)
+                try:
+                    return self._apply(action, values, original, suggest_topic)
+                except (LookupError, ValueError) as error:
+                    return str(error)
         return None
 
     def _apply(self, action, values, original, suggest_topic):
@@ -301,6 +364,13 @@ class Notebook:
             lists = self.lists()
             return ("Here are your lists.\n" + _numbered(lists)) if lists else "You haven’t saved any lists yet."
 
+        if action == "rename_list":
+            old, new = (_name(part) for part in values)
+            new = re.sub(r"\s+list$", "", new, flags=re.IGNORECASE)
+            return f"Renamed your {old} list to {self.rename_list(old, new)}."
+        if action == "delete_list_help":
+            return "Select the list in Notes & lists, then choose Manage list and Delete list to confirm."
+
         name = re.sub(r"\s+list$", "", _name(values[-1]), flags=re.IGNORECASE)
         if not name or _key(name) in {"a", "a new", "list", "my", "new", "the", "your"}:
             return 'Say a list name, for example “Create a list called groceries.”'
@@ -315,12 +385,16 @@ class Notebook:
                 return f"That’s already on your {title} list."
             return f"Added {', '.join(added)} to your {title} list."
 
+        if action == "remove_item":
+            title, item = self.remove_list_item(name, _name(values[0]))
+            return f"Removed {item} from your {title} list."
+        if action == "rename_item":
+            title, item, new_body = self.rename_list_item(name, _name(values[0]), _name(values[1]))
+            return f"Changed {item} to {new_body} on your {title} list."
+
         if action in ("complete_item", "reopen_item"):
             completed = action == "complete_item"
-            try:
-                title, item, changed = self.set_list_item_completed(name, _name(values[0]), completed)
-            except LookupError as error:
-                return str(error)
+            title, item, changed = self.set_list_item_completed(name, _name(values[0]), completed)
             if not changed:
                 state = "checked off" if completed else "unchecked"
                 return f"{item} is already {state} on your {title} list."

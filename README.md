@@ -64,20 +64,30 @@ Say or type any of these in the main window.
 | Search notes | “Find my notes about the bins.” |
 | Read a note | “Read my latest note.” |
 | Create a named list | “Create a list called weekend errands.” |
+| Rename a list | “Rename my weekend errands list to Saturday.” |
 | Add a list item | “Add stamps to my weekend errands list.” |
+| Edit or remove an item | “Rename stamps to postage on my weekend errands list.” / “Remove postage from my weekend errands list.” |
 | Check off an item | “Check off stamps on my weekend errands list.” |
 | Reopen an item | “Uncheck stamps on my weekend errands list.” |
 | Read unchecked items | “What’s left on my weekend errands list?” |
 | Read a list | “What’s on my weekend errands list?” |
 | Find saved lists | “Show my lists.” |
+| Add a task | “Add a task to book a hotel.” |
+| Add a task with a deadline | “Add a task to send the form due Friday at 5 PM.” |
+| Show tasks | “Show my tasks.” / “Show open tasks.” |
+| Complete or reopen a task | “Mark task 2 done.” / “Reopen task 2.” |
+| Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Remind me tomorrow at 9 AM to call the dentist.” |
+| View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
 Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Use **Search notes** in the **Notes & lists** window to find notes by text or topic.
 
-Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, select a list item and choose **Check off** or **Uncheck**. Check marks survive app restarts.
+Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, click a checkbox or select an item and choose **Check off** or **Uncheck**. Use **Manage list** to rename a list, edit the selected item, or confirm deletion. **Tasks** and **Reminders** have their own sections in the same window.
+
+Reminders are one-time alerts in your PC’s local time. Quack displays them in a desktop popup while it is running, including when minimized. A reminder that becomes due while Quack is closed appears the next time you open it. Task deadlines help organize tasks. Set a reminder separately when you want a popup.
 
 ## Local data
 
-After setup, transcription, chat, and speech playback run locally. Audio and the current chat transcript are kept in memory. Saved notes and lists live in `data/notebook.sqlite3` and survive **New chat** and app restarts. Git ignores the notebook, downloaded speech models, and virtual environment.
+After setup, transcription, chat, and speech playback run locally. Audio and the current chat transcript are kept in memory. Saved notes, lists, tasks, and reminders live in `data/notebook.sqlite3` and survive **New chat** and app restarts. Git ignores the notebook, downloaded speech models, and virtual environment.
 
 ## Troubleshooting
 

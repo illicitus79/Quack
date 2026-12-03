@@ -21,8 +21,8 @@ SYSTEM_PROMPT = (
     "Give more detail when requested. Cover each point once in complete sentences. "
     "End after the last new point. Include a recap only when the user asks for one."
 )
-NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
-NOTEBOOK_HELP = " For help finding saved notes or lists, direct the user to Notes & lists in Quack."
+NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|tasks?|reminders?|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
+NOTEBOOK_HELP = " For questions about saved notes, lists, tasks, or reminders, direct the user to Notes & lists in Quack."
 SENTENCE_END = re.compile(r"[.!?]+[\"”’')\]]*(?=\s|$)")
 ABBREVIATION = re.compile(r"\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|e\.g|i\.e)\.$|\b(?:[a-z]\.){1,4}$", re.IGNORECASE)
 REPLY_LIMIT_NOTICE = "I reached the reply limit. Ask me for the rest in smaller parts."

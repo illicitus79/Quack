@@ -9,6 +9,7 @@ from quack_config import load_settings, save_settings
 from quack_feedback import AwakeMusic, play_wake_cue
 from quack_hands_free import PAUSE_SECONDS, HandsFreeListener
 from quack_notebook import Notebook
+from quack_playback import ReplyPlayback
 from quack_preferences import Preferences
 from quack_theme import (
     BODY, BORDER, DECK, DECK_EDGE, DECK_MUTED, DECK_TEXT, DISPLAY, INK,
@@ -42,6 +43,8 @@ class Quack:
         self.preferences = None
         self.settings_active = False
         self.hands_free_listener = None
+        self.reply_playback = None
+        self.reply_listener = None
         self.hands_free_speaking = False
         self.resume_timer = None
         self.busy = False
@@ -153,12 +156,17 @@ class Quack:
         ).pack(side="right")
         self.button(bar, "Notes & lists", self.open_notebook).pack(side="right", padx=(0, 8))
         tk.Frame(pane, bg=BORDER, height=1).pack(fill="x")
-        thread = tk.Frame(pane, bg=WHITE)
-        thread.pack(fill="both", expand=True)
-        scrollbar = tk.Scrollbar(thread)
+        self.reply_controls = tk.Frame(pane, bg=SOFT, padx=14, pady=6)
+        self.pause_reply = self.button(self.reply_controls, "Pause", self.toggle_reply_pause)
+        self.pause_reply.pack(side="left", padx=(0, 6))
+        self.stop_reply = self.button(self.reply_controls, "Stop reply", lambda: self.control_reply("stop"))
+        self.stop_reply.pack(side="left")
+        self.thread_pane = tk.Frame(pane, bg=WHITE)
+        self.thread_pane.pack(fill="both", expand=True)
+        scrollbar = tk.Scrollbar(self.thread_pane)
         scrollbar.pack(side="right", fill="y")
         self.transcript = tk.Text(
-            thread, wrap="word", font=("Bahnschrift", 12), bg=WHITE, fg=INK,
+            self.thread_pane, wrap="word", font=("Bahnschrift", 12), bg=WHITE, fg=INK,
             relief="flat", highlightthickness=0, padx=17, pady=16, insertbackground=INK,
             state="disabled", cursor="xterm", yscrollcommand=scrollbar.set, spacing1=2, spacing3=3,
             selectbackground=SOFT, selectforeground=INK,
@@ -217,6 +225,12 @@ class Quack:
         self.talk.configure(takefocus=can_talk)
         for widget in self.capture_surface:
             widget.configure(cursor="hand2" if can_talk else "arrow")
+        playback = self.reply_playback
+        if playback is not None and playback.started.is_set() and not playback.stopped.is_set() and not playback.finished.is_set():
+            self.pause_reply.configure(text="Resume" if playback.paused else "Pause")
+            self.reply_controls.pack(fill="x", before=self.thread_pane)
+        else:
+            self.reply_controls.pack_forget()
         self.update_listening_display()
 
     def current_mode(self):
@@ -234,6 +248,8 @@ class Quack:
 
         if not self.audio_ready:
             mic, mic_color = "Mic unavailable", REST
+        elif self.reply_listener is not None:
+            mic, mic_color = "Mic on · reply commands", LIVE
         elif listening:
             mic, mic_color = "Mic on", LIVE
         elif self.hands_free_enabled:
@@ -243,6 +259,8 @@ class Quack:
 
         if self.busy:
             title, hint, color = self.phase or "Processing", "The microphone is off during this turn.", PAUSED
+            if self.reply_listener is not None:
+                hint = 'Say “continue” to resume or “stop” to end the reply.' if self.reply_playback.paused else 'Say “pause” or “stop” to control this reply.'
         elif self.settings_active and self.hands_free_enabled:
             title, hint, color = "Listening paused", "Close Settings to resume.", PAUSED
         elif self.hands_free_enabled and not listening:
@@ -305,6 +323,8 @@ class Quack:
             self.meter.itemconfigure(bar, fill=LIVE if index < bars else DECK_EDGE)
 
     def set_ready(self, message=None):
+        self.stop_reply_listener()
+        self.reply_playback = None
         self.busy = False
         self.phase = ""
         if self.hands_free_enabled and not self.settings_active and self.hands_free_listener is None and self.resume_timer is None:
@@ -492,6 +512,8 @@ class Quack:
         return "break"
 
     def cancel_capture(self, _event=None):
+        if self.control_reply("stop"):
+            return "break"
         if self.hands_free_enabled:
             self.stop_automatic()
         elif self.recording:
@@ -513,14 +535,15 @@ class Quack:
     def start_turn(self, *, text=None, audio=None, wake_gate=None):
         self.busy = True
         self.stop_hands_free_listener()
+        playback = ReplyPlayback() if wake_gate is None and self.voice_ready and self.speak_enabled.get() else None
+        self.reply_playback = playback
         self.phase = ("Checking wake phrase" if wake_gate is not None and not wake_gate.awake
                       else "Transcribing" if audio is not None else "Reading message")
         self.status.set("")
         self.update_controls()
-        speak = self.voice_ready and self.speak_enabled.get()
-        threading.Thread(target=self.run_turn, args=(text, audio, speak, wake_gate), daemon=True).start()
+        threading.Thread(target=self.run_turn, args=(text, audio, playback, wake_gate), daemon=True).start()
 
-    def run_turn(self, text, audio, speak, wake_gate=None):
+    def run_turn(self, text, audio, playback, wake_gate=None):
         try:
             if audio is not None:
                 if wake_gate is not None:
@@ -540,47 +563,115 @@ class Quack:
             answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic)
             if answer is None:
                 self.events.put(("phase", "Thinking"))
-                self.reply_to_chat(text, speak)
+                self.reply_to_chat(text, playback)
             else:
                 self.events.put(("notebook_reply", answer))
-                if speak:
-                    self.play_reply((answer,))
+                if playback is not None:
+                    self.play_reply((answer,), playback)
         except Exception as error:
             self.events.put(("NOTICE", str(error)))
             self.events.put(("ready", "Try again or type a message."))
             return
-        self.events.put(("ready", None))
+        finally:
+            if playback is not None:
+                playback.finish()
+        stopped = playback is not None and playback.stopped.is_set()
+        self.events.put(("ready", "Reply stopped. Ask again when you’re ready." if stopped else None))
 
-    def reply_to_chat(self, text, speak):
-        if not speak:
+    def reply_to_chat(self, text, playback):
+        if playback is None:
             self.events.put(("QUACK", self.chat.reply(text)))
             return
         sentences = queue.Queue()
-        playback = threading.Thread(
-            target=self.play_reply, args=(iter(sentences.get, None),), kwargs={"prepare": True}, daemon=True,
+        history = self.chat.history[:]
+        speaker = threading.Thread(
+            target=self.play_reply, args=(iter(sentences.get, None), playback), kwargs={"prepare": True}, daemon=True,
         )
-        playback.start()
+        speaker.start()
         try:
-            answer = self.chat.reply(text, on_sentence=sentences.put)
-            self.events.put(("QUACK", answer))
+            answer = self.chat.reply(text, on_sentence=sentences.put, cancelled=playback.stopped)
+            if answer is not None and not playback.stopped.is_set():
+                self.events.put(("QUACK", answer))
         finally:
             sentences.put(None)
-            playback.join()
+            speaker.join()
+            playback.finish()
+            if playback.stopped.is_set():
+                self.chat.history = history
 
-    def play_reply(self, sentences, *, prepare=False):
-        speaking = False
+    def play_reply(self, sentences, playback, *, prepare=False):
         try:
             if prepare and not self.closed.is_set():
                 self.speech.prepare_playback()
             for sentence in sentences:
-                if self.closed.is_set():
+                if self.closed.is_set() or not playback.wait_to_play():
                     return
-                if not speaking:
-                    self.events.put(("phase", "Speaking"))
-                    speaking = True
-                self.speech.say(sentence)
+                wav = self.speech.to_wav(sentence)
+                if self.closed.is_set() or playback.stopped.is_set():
+                    return
+                if not playback.started.is_set():
+                    playback.started.set()
+                    self.events.put(("reply_started", playback))
+                playback.play(wav, sentence)
         except Exception as error:
-            self.events.put(("NOTICE", f"Could not play the reply. {error}"))
+            if not playback.stopped.is_set():
+                self.events.put(("NOTICE", f"Could not play the reply. {error}"))
+
+    def toggle_reply_pause(self):
+        playback = self.reply_playback
+        if playback is not None:
+            self.control_reply("resume" if playback.paused else "pause")
+
+    def control_reply(self, action):
+        playback = self.reply_playback
+        if playback is None or not playback.started.is_set() or not playback.command(action):
+            return False
+        self.apply_reply_action(playback, action)
+        return True
+
+    def apply_reply_action(self, playback, action):
+        if playback is not self.reply_playback:
+            return
+        if action == "stop":
+            self.stop_reply_listener()
+            self.phase = "Stopping reply"
+        else:
+            self.phase = "Reply paused" if playback.paused else "Speaking"
+        self.update_controls()
+
+    def start_reply_listener(self, playback):
+        if playback is not self.reply_playback or playback.finished.is_set() or playback.stopped.is_set():
+            return
+        self.phase = "Reply paused" if playback.paused else "Speaking"
+        if self.audio_ready:
+            listener = HandsFreeListener(lambda event: self.hear_reply_command(playback, event), command_only=True)
+            try:
+                listener.start()
+            except Exception as error:
+                self.status.set(f"Voice reply controls are unavailable. {error}")
+            else:
+                self.reply_listener = listener
+        self.update_controls()
+
+    def hear_reply_command(self, playback, event):
+        name, (_, value) = event
+        if playback.finished.is_set() or playback.stopped.is_set() or self.closed.is_set():
+            return
+        if name == "hands_free_error":
+            self.events.put(("reply_mic_error", (playback, value)))
+        elif name == "hands_free_turn":
+            command = playback.heard_command(self.speech.transcribe(value))
+            if command and playback.command(command):
+                self.events.put(("reply_action", (playback, command)))
+
+    def stop_reply_listener(self):
+        if self.reply_listener is not None:
+            listener, self.reply_listener = self.reply_listener, None
+            try:
+                listener.close()
+            except Exception as error:
+                if not self.closed.is_set():
+                    self.append("NOTICE", f"Could not close the reply command microphone. {error}")
 
     def suggest_note_topic(self, body, topics):
         self.events.put(("phase", "Choosing note topic"))
@@ -638,6 +729,16 @@ class Quack:
                     self.set_ready()
             elif event == "music_error":
                 self.status.set(f"Could not play awake music. {value}")
+            elif event == "reply_started":
+                self.start_reply_listener(value)
+            elif event == "reply_action":
+                self.apply_reply_action(*value)
+            elif event == "reply_mic_error":
+                playback, error = value
+                if playback is self.reply_playback:
+                    self.stop_reply_listener()
+                    self.status.set(f"Voice reply controls are unavailable. {error}")
+                    self.update_controls()
             elif event == "notebook_reply":
                 self.append("QUACK", value)
                 if self.notebook_window is not None and self.notebook_window.window.winfo_exists():
@@ -661,6 +762,9 @@ class Quack:
 
     def close(self):
         self.closed.set()
+        if self.reply_playback is not None:
+            self.reply_playback.command("stop")
+        self.stop_reply_listener()
         self.awake_music.close()
         try:
             self.stop_hands_free_listener()

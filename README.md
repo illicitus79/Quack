@@ -4,8 +4,8 @@ Quack is a local voice assistant for Windows. Talk to an Ollama model, hear its 
 
 ## Features
 
-- **Hands-free chat.** A pause of about two seconds ends your turn. Quack pauses the microphone while preparing and speaking its reply, then resumes listening.
-- **Spoken replies.** With **Speak replies** on, Quack starts reading completed sentences while Ollama generates the rest.
+- **Hands-free chat.** A pause of about two seconds ends your turn. Quack resumes listening for conversation after the reply finishes.
+- **Spoken replies.** With **Speak replies** on, Quack starts reading completed sentences while Ollama generates the rest. Select **Pause** and **Resume** to keep your place, or **Stop reply** to end narration. While a reply is active, the microphone listens for the spoken commands “pause,” “continue,” and “stop.” Say “Quack, stop” if speaker audio makes the shorter command hard to recognize.
 - **Wake mode.** Say a wake phrase to begin a hands-free conversation and a sleep phrase to return to waiting for the next wake phrase.
 - **Push-to-talk and typed chat.** Click Talk twice to start and send, hold and release it, or type a message. Spoken replies can be switched off.
 - **Persistent notes and lists.** Save, find, and read entries by voice or text. Browse them in the **Notes & lists** window.

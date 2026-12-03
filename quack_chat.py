@@ -82,9 +82,11 @@ class OllamaChat:
         with self._open_request(path, payload, timeout) as response:
             return json.load(response)
 
-    def _request_stream(self, payload, stream):
+    def _request_stream(self, payload, stream, cancelled):
         with self._open_request("/api/chat", payload, 90) as response:
             for line in response:
+                if cancelled is not None and cancelled.is_set():
+                    return None, False
                 if self.closed:
                     raise RuntimeError("The Ollama session has closed.")
                 if not line.strip():
@@ -180,15 +182,19 @@ class OllamaChat:
         topic = " ".join(topic.split())
         return topic if 0 < len(topic) <= 60 else None
 
-    def reply(self, text, *, on_sentence=None):
+    def reply(self, text, *, on_sentence=None, cancelled=None):
+        if cancelled is not None and cancelled.is_set():
+            return None
         self.ensure_server()
         user = {"role": "user", "content": text}
         prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
         messages = [{"role": "system", "content": prompt}, *self.history, user]
         stream = ReplyStream(on_sentence) if on_sentence is not None else None
         try:
-            answer, hit_limit = self._request_reply(messages, stream=stream)
+            answer, hit_limit = self._request_reply(messages, stream=stream, cancelled=cancelled)
         except RuntimeError:
+            if cancelled is not None and cancelled.is_set():
+                return None
             if stream is None or not stream.spoken:
                 raise
             answer = f"{stream.spoken}\n\nOllama stopped before the reply was finished."
@@ -198,6 +204,8 @@ class OllamaChat:
                 answer = f"{stream.spoken}\n\n{REPLY_LIMIT_NOTICE}"
             elif hit_limit:
                 answer = self._recover_reply(messages, answer)
+        if cancelled is not None and cancelled.is_set():
+            return None
         if not answer:
             raise RuntimeError("Ollama returned an empty reply. Try again.")
         if stream is not None:
@@ -205,7 +213,7 @@ class OllamaChat:
         self.history = (self.history + [user, {"role": "assistant", "content": answer}])[-8:]
         return answer
 
-    def _request_reply(self, messages, *, compact=False, stream=None):
+    def _request_reply(self, messages, *, compact=False, stream=None, cancelled=None):
         payload = {
             "model": self.model, "messages": messages, "stream": stream is not None,
             "keep_alive": "5m",
@@ -218,7 +226,7 @@ class OllamaChat:
             payload["think"] = False
         try:
             if stream is not None:
-                return self._request_stream(payload, stream)
+                return self._request_stream(payload, stream, cancelled)
             response = self._request("/api/chat", payload)
         except HTTPError as error:
             if error.code == 404:

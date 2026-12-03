@@ -17,13 +17,23 @@ MAX_TURN_WINDOWS = 30 * SAMPLE_RATE // WINDOW
 class SpeechBoundary:
     """Keep the start of speech and finish an utterance after sustained silence."""
 
-    def __init__(self):
+    def __init__(self, *, pause_windows=PAUSE_WINDOWS, max_windows=MAX_TURN_WINDOWS, discard_long=False):
+        self.pause_windows = pause_windows
+        self.max_windows = max_windows
+        self.discard_long = discard_long
+        self.waiting_for_silence = False
         self.before_speech = deque(maxlen=13)
         self.frames = []
         self.voiced = 0
         self.quiet = 0
 
     def accept(self, pcm, probability):
+        if self.waiting_for_silence:
+            self.quiet = self.quiet + 1 if probability < 0.35 else 0
+            if self.quiet >= self.pause_windows:
+                self.waiting_for_silence = False
+                self.quiet = 0
+            return None, None
         if not self.frames:
             self.before_speech.append(pcm)
             self.voiced = self.voiced + 1 if probability >= 0.5 else 0
@@ -34,16 +44,24 @@ class SpeechBoundary:
 
         self.frames.append(pcm)
         self.quiet = self.quiet + 1 if probability < 0.35 else 0
-        if self.quiet < PAUSE_WINDOWS and len(self.frames) < MAX_TURN_WINDOWS:
-            return None, None
+        if self.quiet < self.pause_windows:
+            if len(self.frames) < self.max_windows:
+                return None, None
+            if self.discard_long:
+                self.frames.clear()
+                self.before_speech.clear()
+                self.voiced = 0
+                self.waiting_for_silence = True
+                return None, None
         # Preserve a little tail for the recognizer, but drop the waiting silence.
         end = len(self.frames) - max(0, self.quiet - 6)
         return "turn", pcm_to_wav(b"".join(self.frames[:end]), SAMPLE_RATE)
 
 
 class HandsFreeListener:
-    def __init__(self, notify):
+    def __init__(self, notify, *, command_only=False):
         self.notify = notify
+        self.command_only = command_only
         self.microphone = Microphone()
         self.audio = queue.Queue(maxsize=128)
         self.stopped = threading.Event()
@@ -86,7 +104,7 @@ class HandsFreeListener:
         features = np.zeros((1, CONTEXT + WINDOW), dtype=np.float32)
         resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
         pending = bytearray()
-        boundary = SpeechBoundary()
+        boundary = self._boundary()
         while not self.stopped.is_set():
             try:
                 data = self.audio.get(timeout=0.2)
@@ -110,4 +128,11 @@ class HandsFreeListener:
                     self._event("hands_free_speech")
                 elif event == "turn":
                     self._event("hands_free_turn", audio)
-                    return
+                    if not self.command_only:
+                        return
+                    boundary = self._boundary()
+
+    def _boundary(self):
+        if self.command_only:
+            return SpeechBoundary(pause_windows=10, max_windows=70, discard_long=True)
+        return SpeechBoundary()

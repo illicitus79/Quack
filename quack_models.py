@@ -12,6 +12,7 @@ from quack_setup import download_snapshot, safe_detail
 PIPER_VOICES = (DEFAULT_PIPER_VOICE, "en_US-lessac-medium", "en_US-amy-medium", "en_US-ryan-high")
 WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json")
 WHISPER_DOWNLOAD_FILES = (*WHISPER_FILES, "preprocessor_config.json", "vocabulary.*")
+QWEN_ACCELERATION_VERSION = "0.3.2"
 _PIP_PROGRESS = re.compile(r"Progress (\d+) of (\d+)")
 
 
@@ -65,6 +66,12 @@ def qwen_runtime_ready(device):
     return python.is_file() and (python.parent.parent / ".quack-ready").is_file()
 
 
+def qwen_acceleration_ready():
+    packages = expressive_python("CUDA").parent.parent / "Lib" / "site-packages"
+    return ((packages / f"faster_qwen3_tts-{QWEN_ACCELERATION_VERSION}.dist-info").is_dir()
+            and (packages / "faster_qwen3_tts" / "__init__.py").is_file())
+
+
 def download_whisper(name, report=None):
     if name not in WHISPER_MODELS:
         raise ValueError("Select one of the supported Whisper downloads.")
@@ -113,6 +120,17 @@ def install_qwen_runtime(device, report=None, log=None):
         check += "assert torch.cuda.is_available(), 'CUDA requires a supported NVIDIA GPU and driver'"
     _setup_process([str(python), "-c", check], f"Validating the Qwen {device} runtime", report, log)
     marker.touch()
+
+
+def install_qwen_acceleration(report=None, log=None):
+    if not qwen_runtime_ready("CUDA"):
+        raise RuntimeError("Install the Qwen CUDA runtime first.")
+    python = str(expressive_python("CUDA"))
+    package = f"faster-qwen3-tts=={QWEN_ACCELERATION_VERSION}"
+    _setup_process([python, "-m", "pip", "install", "--no-deps", "--only-binary=:all:", package],
+                   "Installing Qwen CUDA acceleration", report, log)
+    _setup_process([python, "-c", "from faster_qwen3_tts import FasterQwen3TTS"],
+                   "Checking Qwen CUDA acceleration", report, log)
 
 
 def _pip_progress_mode(pip):

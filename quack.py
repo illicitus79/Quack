@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from contextlib import closing
 from tkinter import font, messagebox, simpledialog
 
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
@@ -12,10 +13,10 @@ from quack_chat import OllamaChat, split_sentences
 from quack_config import load_settings, save_settings
 from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
-from quack_hands_free import PAUSE_SECONDS, HandsFreeListener
+from quack_hands_free import PAUSE_SECONDS, SAMPLE_RATE, HandsFreeListener
 from quack_notebook import Notebook
 from quack_planner import format_when, parse_when
-from quack_playback import ReplyPlayback
+from quack_playback import ReplyPlayback, prefetch_sentences
 from quack_preferences import Preferences
 from quack_theme import (
     BODY, BORDER, DECK, DECK_EDGE, DECK_MUTED, DECK_TEXT, DISPLAY, INK,
@@ -28,12 +29,14 @@ class Quack:
     def __init__(self, root):
         self.root = root
         self.settings = load_settings()
-        self.chat = OllamaChat(self.settings.chat_model)
+        self.chat = OllamaChat(
+            self.settings.chat_model, cpu_only=self.settings.qwen_cuda_voice and self.settings.cpu_chat_for_qwen_cuda,
+        )
         self.notebook = Notebook()
         self.notebook_window = None
         self.reminder_alert = None
         self.microphone = Microphone()
-        self.speech = Speech(self.settings)
+        self.speech = Speech(self.settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.events = queue.Queue()
         self.awake_music = AwakeMusic(lambda error: self.events.put(("music_error", error)))
         self.status = tk.StringVar(root)
@@ -471,8 +474,9 @@ class Quack:
         save_settings(settings)
         self.speech.close()
         self.settings = settings
-        self.speech = Speech(settings)
+        self.speech = Speech(settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.chat.model = settings.chat_model
+        self.chat.cpu_only = settings.qwen_cuda_voice and settings.cpu_chat_for_qwen_cuda
         self.model_label.configure(text=settings.chat_model)
         self.audio_ready = transcription_ready(settings)
         self.voice_ready = playback_ready(settings)
@@ -623,7 +627,10 @@ class Quack:
     def start_turn(self, *, text=None, audio=None, wake_gate=None):
         self.busy = True
         self.stop_hands_free_listener()
-        playback = ReplyPlayback() if wake_gate is None and self.voice_ready and self.speak_enabled.get() else None
+        playback = None
+        if wake_gate is None and self.voice_ready and self.speak_enabled.get():
+            echo_sample_rate = SAMPLE_RATE if self.settings.reply_echo_filter else None
+            playback = ReplyPlayback(echo_sample_rate=echo_sample_rate, volume=self.settings.reply_volume)
         self.reply_playback = playback
         self.phase = ("Checking wake phrase" if wake_gate is not None and not wake_gate.awake
                       else "Transcribing" if audio is not None else "Reading message")
@@ -634,11 +641,13 @@ class Quack:
     def run_turn(self, text, audio, playback, wake_gate=None):
         try:
             if audio is not None:
+                hotwords = None
                 if wake_gate is not None:
-                    phrase = self.settings.sleep_phrase if wake_gate.awake else self.settings.wake_phrase
-                    text = self.speech.transcribe(audio, hotwords=phrase)
-                else:
-                    text = self.speech.transcribe(audio)
+                    if wake_gate.awake:
+                        hotwords = self.settings.sleep_phrase
+                    elif not self.settings.strict_wake_detection:
+                        hotwords = self.settings.wake_phrase
+                text = self.speech.transcribe(audio, hotwords=hotwords)
                 if wake_gate is not None:
                     self.events.put(("wake_text", (wake_gate, text)))
                     return
@@ -686,7 +695,7 @@ class Quack:
         sentences = queue.Queue()
         history = self.chat.history[:]
         speaker = threading.Thread(
-            target=self.play_reply, args=(iter(sentences.get, None), playback),
+            target=self.play_reply, args=(playback.queued_sentences(sentences), playback),
             kwargs={"prepare": True, "context": text}, daemon=True,
         )
         speaker.start()
@@ -705,21 +714,37 @@ class Quack:
         try:
             if prepare and not self.closed.is_set():
                 self.speech.prepare_playback()
-            previous = ""
-            for sentence in sentences:
-                if self.closed.is_set() or not playback.wait_to_play():
-                    return
-                wav = self.speech.to_wav(sentence, context=context, previous=previous, slower=slower)
-                if self.closed.is_set() or playback.stopped.is_set():
-                    return
-                if not playback.started.is_set():
-                    playback.started.set()
-                    self.events.put(("reply_started", playback))
-                playback.play(wav, sentence)
-                previous = sentence
+            buffered = self.settings.qwen_cuda_voice and self.settings.buffer_qwen_sentences
+            chunks = self.synthesize_sentences(sentences, playback, context, slower, buffered)
+            with closing(prefetch_sentences(chunks) if buffered else chunks) as audio:
+                try:
+                    for sentence, wav in audio:
+                        if self.closed.is_set() or not playback.wait_to_play():
+                            return
+                        if not playback.started.is_set():
+                            playback.started.set()
+                            self.events.put(("reply_started", playback))
+                        playback.play(wav, sentence)
+                finally:
+                    if buffered:
+                        playback.cancel_synthesis()
         except Exception as error:
             if not playback.stopped.is_set():
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
+
+    def synthesize_sentences(self, sentences, playback, context, slower, buffered):
+        previous = ""
+        cancelled = playback.synthesis_cancelled if buffered else None
+        for sentence in sentences:
+            if self.closed.is_set() or not playback.wait_to_play():
+                return
+            if not previous:
+                self.events.put(("phase", "Preparing speech"))
+            wav = self.speech.to_wav(sentence, context=context, previous=previous, slower=slower, cancelled=cancelled)
+            if wav is None or self.closed.is_set() or playback.stopped.is_set():
+                return
+            previous = sentence
+            yield sentence, wav
 
     def toggle_reply_pause(self):
         playback = self.reply_playback
@@ -748,7 +773,9 @@ class Quack:
             return
         self.phase = "Reply paused" if playback.paused else "Speaking"
         if self.audio_ready:
-            listener = HandsFreeListener(lambda event: self.hear_reply_command(playback, event), command_only=True)
+            echo = playback.echo_filter
+            listener = HandsFreeListener(lambda event: self.hear_reply_command(playback, event), command_only=True,
+                                         filter_audio=echo.filter_mic if echo is not None else None)
             try:
                 listener.start()
             except Exception as error:
@@ -763,8 +790,11 @@ class Quack:
             return
         if name == "hands_free_error":
             self.events.put(("reply_mic_error", (playback, value)))
-        elif name == "hands_free_turn":
-            command = playback.heard_command(self.speech.transcribe(value))
+        elif name in {"hands_free_turn", "hands_free_command_window"}:
+            mixed = name == "hands_free_command_window"
+            hints = "stop, pause, continue, resume" if playback.echo_filter is not None and not mixed else None
+            text = self.speech.transcribe(value, hotwords=hints)
+            command = playback.heard_command(text, mixed=mixed)
             if command and playback.command(command):
                 self.events.put(("reply_action", (playback, command)))
 

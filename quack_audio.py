@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 import threading
 import wave
 from array import array
@@ -7,15 +8,17 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from quack_config import DEFAULT_PIPER_VOICE, PIPER_ENGINE, Settings
-from quack_models import piper_voices, qwen_downloaded, qwen_runtime_ready, whisper_path
+from quack_models import expressive_python, piper_voices, qwen_downloaded, qwen_runtime_ready, whisper_path
 from quack_qwen import QwenVoice
 
 PROJECT = Path(__file__).resolve().parent
 MODEL_DIR = PROJECT / "models"
 WHISPER_DIR = MODEL_DIR / "tiny.en"
 WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+WHISPER_SAMPLE_RATE = 16_000
 VOICE_NAME = "en_US-lessac-low.onnx"
 VOICE_PATH = MODEL_DIR / "en" / "en_US" / "lessac" / "low" / VOICE_NAME
+_local_cuda_dlls = ()
 
 
 def audio_is_ready():
@@ -55,6 +58,44 @@ def pcm_to_wav(samples, rate):
         wav.writeframes(samples)
     buffer.seek(0)
     return buffer
+
+
+def _microphone_samples(audio):
+    import numpy as np
+
+    # Quack already captures mono PCM. Read its WAV wrapper directly before Whisper.
+    with wave.open(audio, "rb") as wav:
+        if wav.getnchannels() != 1 or wav.getsampwidth() != 2:
+            raise ValueError("Expected 16-bit mono microphone audio.")
+        rate = wav.getframerate()
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+
+    if samples.size and rate != WHISPER_SAMPLE_RATE:
+        from av import AudioFrame, AudioResampler
+
+        frame = AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
+        frame.sample_rate = rate
+        resampler = AudioResampler(format="s16", layout="mono", rate=WHISPER_SAMPLE_RATE)
+        frames = resampler.resample(frame) + resampler.resample(None)
+        samples = np.concatenate([frame.to_ndarray()[0] for frame in frames]) if frames else samples[:0]
+
+    return samples.astype(np.float32) / 32768.0
+
+
+def _load_whisper_cuda_libraries():
+    global _local_cuda_dlls
+    if _local_cuda_dlls or os.name != "nt" or not qwen_runtime_ready("CUDA"):
+        return
+    names = ("cublas64_12.dll", "cudnn64_9.dll")
+    if all(shutil.which(name) for name in names):
+        return
+    folder = expressive_python("CUDA").parent.parent / "Lib" / "site-packages" / "torch" / "lib"
+    if all((folder / name).is_file() for name in names):
+        from ctypes import WinDLL
+
+        # CTranslate2 can reuse these DLLs from Quack's CUDA runtime without a PATH change.
+        with os.add_dll_directory(str(folder)):
+            _local_cuda_dlls = tuple(WinDLL(str(folder / name)) for name in names)
 
 
 class Microphone:
@@ -111,17 +152,16 @@ class Microphone:
 
 
 class Speech:
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, *, on_notice=None):
         self.settings = settings or Settings()
+        self.on_notice = on_notice
         self.recognizer = None
         self.recognizer_lock = threading.Lock()
         self.voice = None
         self.qwen = None
 
     def transcribe(self, audio, *, hotwords=None):
-        from faster_whisper.audio import decode_audio
-
-        samples = decode_audio(audio, sampling_rate=16000)
+        samples = _microphone_samples(audio)
         if not samples.size:
             return ""
         peak = float(max(abs(samples.min()), abs(samples.max())))
@@ -137,6 +177,8 @@ class Speech:
                 if path is None:
                     raise RuntimeError("Download the selected Whisper model in Settings first.")
                 cuda = self.settings.whisper_device == "CUDA"
+                if cuda:
+                    _load_whisper_cuda_libraries()
                 self.recognizer = WhisperModel(
                     str(path), device="cuda" if cuda else "cpu", compute_type="float16" if cuda else "int8",
                     cpu_threads=min(8, os.cpu_count() or 1), local_files_only=True,
@@ -147,13 +189,13 @@ class Speech:
             )
             return " ".join(part.text.strip() for part in segments if part.text.strip())
 
-    def to_wav(self, text, *, context="", previous="", slower=False):
+    def to_wav(self, text, *, context="", previous="", slower=False, cancelled=None):
         if self.settings.speech_engine != PIPER_ENGINE:
             if self.qwen is None:
                 if not playback_ready(self.settings):
                     raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
-                self.qwen = QwenVoice(self.settings)
-            return self.qwen.to_wav(text, context=context, previous=previous, slower=slower)
+                self.qwen = QwenVoice(self.settings, self.on_notice)
+            return self.qwen.to_wav(text, context=context, previous=previous, slower=slower, cancelled=cancelled)
         self.prepare_playback()
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:

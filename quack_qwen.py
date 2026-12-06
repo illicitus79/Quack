@@ -5,16 +5,38 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 
-from quack_models import expressive_python, qwen_path
+from quack_models import expressive_python, qwen_acceleration_ready, qwen_path
 
 
 PREFIX = "QUACK_TTS "
+RESPONSE_TIMEOUT = 240
+
+
+def _wait_for_response(answers, cancelled):
+    if cancelled is None:
+        return answers.get(timeout=RESPONSE_TIMEOUT)
+    deadline = time.monotonic() + RESPONSE_TIMEOUT
+    while not cancelled.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise queue.Empty
+        try:
+            return answers.get(timeout=min(0.1, remaining))
+        except queue.Empty:
+            continue
+    return None
 
 
 class QwenVoice:
-    def __init__(self, settings):
+    def __init__(self, settings, on_notice=None):
         self.settings = settings
+        self.on_notice = on_notice
+        wants_acceleration = settings.qwen_cuda_voice and settings.accelerated_qwen_cuda
+        self.accelerated = wants_acceleration and qwen_acceleration_ready()
+        if wants_acceleration and not self.accelerated and on_notice is not None:
+            on_notice("Qwen CUDA acceleration is missing. Using standard speech synthesis.")
         self.process = None
         self.closed = False
 
@@ -22,8 +44,9 @@ class QwenVoice:
         if self.closed:
             raise RuntimeError("The voice engine has closed.")
         device = self.settings.qwen_device
+        backend = "accelerated" if self.accelerated else "standard"
         process = subprocess.Popen(
-            [str(expressive_python(device)), "-u", __file__, str(qwen_path(self.settings.speech_engine)), device],
+            [str(expressive_python(device)), "-u", __file__, str(qwen_path(self.settings.speech_engine)), device, backend],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW, text=True, encoding="utf-8",
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
@@ -46,21 +69,38 @@ class QwenVoice:
             process.stdout.close()
             answers.put(None)
 
-    def to_wav(self, text, *, context="", previous="", slower=False):
+    def to_wav(self, text, *, context="", previous="", slower=False, cancelled=None):
+        instruction = self.settings.voice_instruction(text, context=context, previous=previous, slower=slower)
+        request = {"text": text, "speaker": self.settings.qwen_speaker, "instruct": instruction}
+        try:
+            return self._request_audio(request, cancelled)
+        except RuntimeError:
+            if not self.accelerated or self.closed or (cancelled is not None and cancelled.is_set()):
+                raise
+            self.accelerated = False
+            self._stop()
+            if self.on_notice is not None:
+                self.on_notice("Qwen CUDA acceleration failed. Quack is retrying with standard speech synthesis.")
+            return self._request_audio(request, cancelled)
+
+    def _request_audio(self, request, cancelled):
+        if cancelled is not None and cancelled.is_set():
+            return None
         process = self.process
         if process is None or process.poll() is not None:
             process, answers = self._start()
         else:
             answers = self.answers
-        instruction = self.settings.voice_instruction(text, context=context, previous=previous, slower=slower)
-        request = {"text": text, "speaker": self.settings.qwen_speaker, "instruct": instruction}
         try:
             process.stdin.write(json.dumps(request) + "\n")
             process.stdin.flush()
-            response = answers.get(timeout=240)
+            response = _wait_for_response(answers, cancelled)
         except (OSError, ValueError, queue.Empty) as error:
             self._stop()
             raise RuntimeError("Qwen speech did not respond. Try Piper or a faster device.") from error
+        if cancelled is not None and cancelled.is_set():
+            self._stop()
+            return None
         if response is None:
             self._stop()
             raise RuntimeError("Qwen speech closed before producing audio. Check available memory or try Piper.")
@@ -84,7 +124,7 @@ class QwenVoice:
         self._stop()
 
 
-def _serve(model_path, device):
+def _serve(model_path, device, backend="standard"):
     protocol = sys.stdout
     sys.stdout = sys.stderr  # Library output is separate from the JSON protocol.
     model = None
@@ -93,16 +133,25 @@ def _serve(model_path, device):
             request = json.loads(line)
             if model is None:
                 import torch
-                from qwen_tts import Qwen3TTSModel
 
                 cuda = device == "CUDA"
                 if cuda and not torch.cuda.is_available():
                     raise RuntimeError("Qwen CUDA requires a supported NVIDIA GPU and driver.")
                 dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if cuda else torch.float32
-                model = Qwen3TTSModel.from_pretrained(
-                    model_path, device_map="cuda:0" if cuda else "cpu", dtype=dtype,
-                    attn_implementation="sdpa", local_files_only=True,
-                )
+                if cuda and backend == "accelerated":
+                    from faster_qwen3_tts import FasterQwen3TTS
+
+                    model = FasterQwen3TTS.from_pretrained(
+                        model_path, device="cuda:0", dtype=dtype, attn_implementation="sdpa",
+                        max_seq_len=1024, local_files_only=True,
+                    )
+                else:
+                    from qwen_tts import Qwen3TTSModel
+
+                    model = Qwen3TTSModel.from_pretrained(
+                        model_path, device_map="cuda:0" if cuda else "cpu", dtype=dtype,
+                        attn_implementation="sdpa", local_files_only=True,
+                    )
             import io
             import soundfile as sf
 

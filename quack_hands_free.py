@@ -17,10 +17,13 @@ MAX_TURN_WINDOWS = 30 * SAMPLE_RATE // WINDOW
 class SpeechBoundary:
     """Keep the start of speech and finish an utterance after sustained silence."""
 
-    def __init__(self, *, pause_windows=PAUSE_WINDOWS, max_windows=MAX_TURN_WINDOWS, discard_long=False):
+    def __init__(self, *, pause_windows=PAUSE_WINDOWS, max_windows=MAX_TURN_WINDOWS, discard_long=False,
+                 overlap_windows=0):
         self.pause_windows = pause_windows
         self.max_windows = max_windows
         self.discard_long = discard_long
+        self.overlap_windows = overlap_windows
+        self.windowed = False
         self.waiting_for_silence = False
         self.before_speech = deque(maxlen=13)
         self.frames = []
@@ -53,15 +56,21 @@ class SpeechBoundary:
                 self.voiced = 0
                 self.waiting_for_silence = True
                 return None, None
+            if self.overlap_windows:
+                audio = pcm_to_wav(b"".join(self.frames), SAMPLE_RATE)
+                self.frames = self.frames[-self.overlap_windows:]
+                self.windowed = True
+                return "window", audio
         # Preserve a little tail for the recognizer, but drop the waiting silence.
         end = len(self.frames) - max(0, self.quiet - 6)
         return "turn", pcm_to_wav(b"".join(self.frames[:end]), SAMPLE_RATE)
 
 
 class HandsFreeListener:
-    def __init__(self, notify, *, command_only=False):
+    def __init__(self, notify, *, command_only=False, filter_audio=None):
         self.notify = notify
         self.command_only = command_only
+        self.filter_audio = filter_audio
         self.microphone = Microphone()
         self.audio = queue.Queue(maxsize=128)
         self.stopped = threading.Event()
@@ -105,6 +114,7 @@ class HandsFreeListener:
         resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
         pending = bytearray()
         boundary = self._boundary()
+        recent_peak = 0.0
         while not self.stopped.is_set():
             try:
                 data = self.audio.get(timeout=0.2)
@@ -119,20 +129,33 @@ class HandsFreeListener:
             while len(pending) >= 2 * WINDOW and not self.stopped.is_set():
                 pcm = bytes(pending[:2 * WINDOW])
                 del pending[:2 * WINDOW]
+                if self.filter_audio is not None:
+                    pcm = self.filter_audio(pcm)
                 samples = np.frombuffer(pcm, dtype="<i2")
-                features[0, CONTEXT:] = np.clip(samples * (2 / 32768), -1, 1)
+                gain = 2.0
+                if self.command_only and self.filter_audio is not None:
+                    peak = max(abs(int(samples.min())), abs(int(samples.max()))) / 32768.0
+                    recent_peak = max(peak, recent_peak * 0.85)
+                    gain = max(2.0, min(12.0, 0.35 / max(recent_peak, 0.001)))
+                features[0, CONTEXT:] = np.clip(samples * (gain / 32768), -1, 1)
                 result, hidden, cell = session.run(None, {"input": features, "h": hidden, "c": cell})
                 features[0, :CONTEXT] = features[0, -CONTEXT:]
                 event, audio = boundary.accept(pcm, float(result.item()))
                 if event == "started":
                     self._event("hands_free_speech")
+                elif event == "window":
+                    self._event("hands_free_command_window", audio)
                 elif event == "turn":
-                    self._event("hands_free_turn", audio)
+                    name = "hands_free_command_window" if boundary.windowed else "hands_free_turn"
+                    self._event(name, audio)
                     if not self.command_only:
                         return
                     boundary = self._boundary()
 
     def _boundary(self):
         if self.command_only:
+            if self.filter_audio is not None:
+                # Continuous speaker bleed should not prevent a short command from reaching Whisper.
+                return SpeechBoundary(pause_windows=10, max_windows=50, overlap_windows=22)
             return SpeechBoundary(pause_windows=10, max_windows=70, discard_long=True)
         return SpeechBoundary()

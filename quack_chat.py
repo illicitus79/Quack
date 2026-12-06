@@ -103,8 +103,9 @@ class ReplyStream:
 
 
 class OllamaChat:
-    def __init__(self, model=MODEL):
+    def __init__(self, model=MODEL, *, cpu_only=False):
         self.model = model
+        self.cpu_only = cpu_only
         self.history = []
         self.opener = build_opener(ProxyHandler({}))
         self.owned_server = None
@@ -181,6 +182,11 @@ class OllamaChat:
                 local.add(name)
         return sorted(local, key=str.casefold)
 
+    def _model_options(self, **options):
+        if self.cpu_only:
+            options["num_gpu"] = 0
+        return options
+
     def suggest_note_topic(self, body, topics):
         schema = {
             "type": "object",
@@ -210,7 +216,7 @@ class OllamaChat:
                 "stream": False,
                 "think": False,
                 "keep_alive": "5m",
-                "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 48},
+                "options": self._model_options(temperature=0, num_ctx=2048, num_predict=48),
             }, timeout=30)
             result = json.loads(response["message"]["content"])
             existing = result["existing_topic"]
@@ -261,10 +267,9 @@ class OllamaChat:
         payload = {
             "model": self.model, "messages": messages, "stream": stream is not None,
             "keep_alive": "5m",
-            "options": {
-                "num_ctx": 2048, "num_predict": CHAT_REPLY_TOKENS,
-                "repeat_last_n": 192, "repeat_penalty": 1.1,
-            },
+            "options": self._model_options(
+                num_ctx=2048, num_predict=CHAT_REPLY_TOKENS, repeat_last_n=192, repeat_penalty=1.1,
+            ),
         }
         if compact:
             payload["think"] = False

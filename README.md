@@ -6,6 +6,7 @@ Quack is a local voice assistant for Windows. Talk to an Ollama model, hear its 
 
 - **Hands-free chat.** A pause of about two seconds ends your turn. Quack resumes listening for conversation after the reply finishes.
 - **Spoken replies.** With **Speak replies** on, Quack starts reading completed sentences while Ollama generates the rest. Select **Pause** and **Resume** to keep your place, or **Stop reply** to end narration. While a reply is active, the microphone listens for the spoken commands “pause,” “continue,” and “stop.” Say “Quack, stop” if speaker audio makes the shorter command hard to recognize.
+- **Speaker echo.** If Quack's voice gets into the microphone, enable **Filter speaker echo for spoken reply controls** under **Settings → Setup options**. Quack uses a short in-memory playback reference and checks overlapping clips when the microphone keeps hearing speech. If your voice is still drowned out, lower **Reply volume (%)** in the same tab. Press **Esc** or click **Stop reply** to stop playback immediately.
 - **Live reply text.** Quack shows completed sentences as they arrive, with spoken replies on or off. Turn off **Show reply text sentence by sentence** under **Settings → Setup options** to display only finished replies.
 - **Wake mode.** Say a wake phrase to begin a hands-free conversation and a sleep phrase to return to waiting for the next wake phrase.
 - **Push-to-talk and typed chat.** Click Talk twice to start and send, hold and release it, or type a message. Spoken replies can be switched off.
@@ -42,6 +43,8 @@ Quack plays a short rising chime when it wakes and a falling chime when it goes 
 
 While sleeping, Quack keeps the microphone active to detect your wake phrase. Other speech is dropped after local recognition before it reaches the conversation, notebook, or Ollama. This mode uses Whisper to recognize the words at the start of an utterance, so a short pause is needed to finish checking the wake phrase. Quack opens in manual mode each time.
 
+**Strict wake detection** is on by default in **Settings → Wake & sleep**. It checks for the exact wake phrase at the start of speech without giving the phrase to Whisper as a hint. Turning it off makes the wake phrase more likely to be recognized in noise and can increase false wakes.
+
 ## Model & Audio Center
 
 Open **Settings → Model & audio** to check Ollama, Whisper, and speech readiness together.
@@ -56,6 +59,10 @@ For Qwen 1.7B, select **Automatic** under **Voice style** to choose a delivery f
 **Preview voice** uses the voice settings currently shown in the form. **Apply settings** saves them for regular use. Quack shows the active setup step and model download bytes when reported. If setup fails, use **Retry**, **Open log**, or **Copy log**. Setup diagnostics are stored locally in `data/setup.log` and exclude conversation and notebook contents.
 
 Use **Settings → Setup options** to turn off automatic Ollama checks, detailed progress and retry, local logging, microphone tests, or voice previews individually. These choices are saved on this PC. Quack only opens a test microphone or loads a preview voice when you start that test. Your current chat, Whisper, and speech models stay selected until you change them.
+
+For a CUDA Qwen voice, **Settings → Setup options** offers two independent performance controls. **Run Ollama on CPU when using a Qwen CUDA voice** frees GPU memory for speech synthesis. **Prepare one Qwen CUDA sentence ahead during playback** starts synthesizing the next complete sentence while the current one plays. Both options default to off, and the first Qwen reply still includes the cost of loading the voice.
+
+On supported NVIDIA GPUs, **Install Qwen CUDA acceleration** adds a faster runtime to Quack's existing CUDA environment. Then select **Use accelerated Qwen CUDA synthesis** and apply. Acceleration keeps the same Qwen model, speaker, and voice instructions. The first utterance also initializes the CUDA graphs. Quack retries with standard synthesis if the accelerated runtime fails.
 
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 

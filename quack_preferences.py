@@ -11,7 +11,8 @@ from quack_chat import split_sentences
 from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, VOICE_STYLES, Settings
 from quack_models import (
     PIPER_VOICES, WHISPER_MODELS, download_piper, download_qwen, download_whisper,
-    install_qwen_runtime, piper_choices, piper_voices, qwen_downloaded, qwen_runtime_ready,
+    install_qwen_acceleration, install_qwen_runtime, piper_choices, piper_voices,
+    qwen_acceleration_ready, qwen_downloaded, qwen_runtime_ready,
     whisper_choices, whisper_path,
 )
 from quack_playback import ReplyPlayback
@@ -27,6 +28,10 @@ SETUP_OPTIONS = {
     "setup_test_microphone": "Enable the microphone test",
     "setup_preview_voice": "Enable voice previews",
     "live_reply_text": "Show reply text sentence by sentence",
+    "cpu_chat_for_qwen_cuda": "Run Ollama on CPU when using a Qwen CUDA voice",
+    "buffer_qwen_sentences": "Prepare one Qwen CUDA sentence ahead during playback",
+    "accelerated_qwen_cuda": "Use accelerated Qwen CUDA synthesis",
+    "reply_echo_filter": "Filter speaker echo for spoken reply controls",
 }
 
 
@@ -40,6 +45,8 @@ class Preferences:
         }
         self.music_enabled = tk.BooleanVar(owner.root, original.awake_music)
         self.music_volume = tk.IntVar(owner.root, original.awake_music_volume)
+        self.reply_volume = tk.IntVar(owner.root, original.reply_volume)
+        self.strict_wake_detection = tk.BooleanVar(owner.root, original.strict_wake_detection)
         self.setup_options = {
             field: tk.BooleanVar(owner.root, getattr(original, field)) for field in SETUP_OPTIONS
         }
@@ -75,19 +82,24 @@ class Preferences:
         self.entry(listening, 0, "Wake phrase", "wake_phrase")
         self.entry(listening, 1, "Sleep phrase", "sleep_phrase")
         self.note(listening, 2, "Wake mode waits for your wake phrase at the start of an utterance. Once awake, say the sleep phrase on its own. A pause sends each turn.")
-        ttk.Separator(listening).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 12))
+        tk.Checkbutton(
+            listening, text="Strict wake detection", variable=self.strict_wake_detection,
+            bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY, anchor="w",
+        ).grid(row=3, column=0, columnspan=2, sticky="w")
+        self.note(listening, 4, "Reduces false wakes by checking the phrase without a hint to Whisper.")
+        ttk.Separator(listening).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 12))
         tk.Checkbutton(
             listening, text="Play quiet music while awake", variable=self.music_enabled, command=self.sync,
             bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY, anchor="w",
-        ).grid(row=4, column=0, columnspan=2, sticky="w")
-        self.label(listening, 5, "Music volume (%)")
+        ).grid(row=6, column=0, columnspan=2, sticky="w")
+        self.label(listening, 7, "Music volume (%)")
         self.music_scale = tk.Scale(
             listening, from_=1, to=MAX_AWAKE_MUSIC_VOLUME, orient="horizontal", resolution=1,
             variable=self.music_volume, length=180, bg=PAPER, fg=INK, font=BODY,
             troughcolor=SOFT, activebackground=LIGHT_ACCENT, highlightbackground=PAPER,
         )
-        self.music_scale.grid(row=5, column=1, sticky="w")
-        self.note(listening, 6, "Music plays between turns and pauses when you speak or Quack replies.")
+        self.music_scale.grid(row=7, column=1, sticky="w")
+        self.note(listening, 8, "Music plays between turns and pauses when you speak or Quack replies.")
 
         options = self.tab(tabs, "Setup options")
         self.option_buttons = []
@@ -96,7 +108,19 @@ class Preferences:
                                     bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
             button.grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
             self.option_buttons.append(button)
-        self.note(options, len(SETUP_OPTIONS), "You can still refresh models and install them manually. Audio tests open the microphone or load the voice only when you start a test.")
+            if field == "accelerated_qwen_cuda":
+                self.acceleration_option = button
+        row = len(SETUP_OPTIONS)
+        self.reply_volume_scale = tk.Scale(
+            options, label="Reply volume (%)", from_=10, to=100, orient="horizontal", resolution=1,
+            variable=self.reply_volume, length=180, bg=PAPER, fg=INK, font=BODY,
+            troughcolor=SOFT, activebackground=LIGHT_ACCENT, highlightbackground=PAPER,
+        )
+        self.reply_volume_scale.grid(row=row, column=0, columnspan=2, sticky="w", pady=(3, 0))
+        self.note(options, row + 1, "Lower this if Quack's voice drowns out spoken reply controls.")
+        self.acceleration_button = self.owner.button(options, "Install Qwen CUDA acceleration", self.install_acceleration)
+        self.acceleration_button.grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.note(options, row + 3, "Audio tests open the microphone or load the voice only when you start a test.")
 
         footer = tk.Frame(self.window, bg=PAPER)
         footer.pack(side="bottom", fill="x", pady=(10, 0), before=tabs)
@@ -215,16 +239,25 @@ class Preferences:
             **{key: var.get().strip() for key, var in self.vars.items()},
             **{key: var.get() for key, var in self.setup_options.items()},
             awake_music=self.music_enabled.get(), awake_music_volume=self.music_volume.get(),
+            strict_wake_detection=self.strict_wake_detection.get(),
+            reply_volume=self.reply_volume.get(),
         )
 
     def sync(self):
         settings = self.draft()
         self.music_scale.configure(state="normal" if settings.awake_music else "disabled")
         available = "disabled" if self.working else "normal"
+        self.reply_volume_scale.configure(state=available)
         for combo in self.combos:
             combo.configure(state="disabled" if self.working else "readonly")
         for button in self.option_buttons:
             button.configure(state=available)
+        acceleration_ready = qwen_acceleration_ready()
+        self.acceleration_option.configure(state=available if acceleration_ready else "disabled")
+        self.acceleration_button.configure(
+            state=available if qwen_runtime_ready("CUDA") and not acceleration_ready else "disabled",
+            text="Qwen CUDA acceleration installed" if acceleration_ready else "Install Qwen CUDA acceleration",
+        )
         self.refresh_button.configure(state=available)
         self.mic_button.configure(state=available if settings.setup_test_microphone else "disabled")
         self.save_button.configure(state=available)
@@ -403,6 +436,15 @@ class Preferences:
         install = partial(install_qwen_runtime, log=logger)
         self.setup_action(f"Installing the Qwen {device} runtime…", install, device, f"Qwen {device} runtime is ready.")
 
+    def install_acceleration(self):
+        logger = log_setup if self.setup_options["setup_write_log"].get() else None
+
+        def task(report):
+            install_qwen_acceleration(report=report, log=logger)
+            return "Qwen CUDA acceleration is installed. Enable it in Setup options."
+
+        self.run("Installing Qwen CUDA acceleration…", task)
+
     def download_selected_qwen(self):
         engine = self.vars["speech_engine"].get()
         self.setup_action(f"Downloading {engine}…", download_qwen, engine, f"{engine} is ready.")
@@ -446,10 +488,10 @@ class Preferences:
             self.status.set("Enter a custom voice instruction or select a preset style.")
             self.style_entry.focus_set()
             return
-        playback = ReplyPlayback()
+        playback = ReplyPlayback(volume=settings.reply_volume)
 
         def task(report):
-            speech = Speech(settings)
+            speech = Speech(settings, on_notice=report)
             text = "Hi, I'm Quack. Glad you're here. This is how my voice sounds."
             sentences = (text,)
             if settings.automatic_expression:

@@ -54,6 +54,16 @@ class Settings:
     setup_test_microphone: bool = True
     setup_preview_voice: bool = True
     live_reply_text: bool = True
+    cpu_chat_for_qwen_cuda: bool = False
+    buffer_qwen_sentences: bool = False
+    accelerated_qwen_cuda: bool = False
+    reply_echo_filter: bool = False
+    reply_volume: int = 100
+    strict_wake_detection: bool = True
+
+    @property
+    def qwen_cuda_voice(self):
+        return self.speech_engine in QWEN_MODELS and self.qwen_device == "CUDA"
 
     @property
     def automatic_expression(self):
@@ -88,6 +98,8 @@ def load_settings(path=None):
     }
     if not 1 <= settings.get("awake_music_volume", Settings.awake_music_volume) <= MAX_AWAKE_MUSIC_VOLUME:
         settings.pop("awake_music_volume", None)
+    if not 10 <= settings.get("reply_volume", Settings.reply_volume) <= 100:
+        settings.pop("reply_volume", None)
     for key, choices in {
         "speech_engine": SPEECH_ENGINES, "qwen_speaker": SPEAKERS, "style": VOICE_STYLES,
         "whisper_device": ("CPU", "CUDA"), "qwen_device": ("CPU", "CUDA"),

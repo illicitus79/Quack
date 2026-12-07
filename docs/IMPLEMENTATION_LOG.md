@@ -2,6 +2,28 @@
 
 Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Each entry is added in the same commit as the change.
 
+## Where things stand
+
+All items in the plan are implemented on `dev`, plus two found during testing (B4, B5). Nothing has been pushed or merged.
+
+**Still to check by hand, on both PCs:** a real microphone turn, hands-free and wake mode, spoken "stop" during a reply, the tray menu, the hotkey, and starting at sign-in. Then run the plan's release checklist on the N150.
+
+**On the small PC:** every optional feature is off after updating. Leave **Let the chat model read matching notebook entries** off with `granite3.1-moe:3b`.
+
+## Measurements
+
+Main PC, default settings, original code against the finished branch. The N150 has not been measured.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Start to window, existing notebook (median of 12) | 370 ms | 386 ms |
+| Memory, idle window | 51–52 MB | 52 MB |
+| Idle CPU (two 30 s runs) | 6.8–12.5 ms per second | 1.0–1.6 ms per second |
+
+End to end with `granite3.1-moe:3b`, Whisper `tiny.en` on CPU and synthesized speech: notes, lists, reminders, delete with "yes", the time and a chat question all worked.
+
+Upgrading a copy of the main PC's notebook (database version 0 to 2) left every existing value unchanged and wrote the backup.
+
 ## Test environment
 
 - Main PC: Windows 11, RTX 3060 Ti 8 GB, Python 3.13 in `.venv`, Ollama 0.40.20.

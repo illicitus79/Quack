@@ -39,6 +39,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | U3 | Global push-to-talk hotkey | Done |
 | A1 | Chat model reads the notebook | Done (off by default) |
 | A2 | Keep chat history across restarts | Done (off by default) |
+| FIX | Problems found reviewing my own changes | Fixed |
 
 ## Decisions and notes
 
@@ -207,3 +208,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 - The last eight messages are saved after each reply, shown again at the next start, and removed by **New chat** or by turning the setting off.
 - **Decision:** the restored messages are shown on screen, so the model never remembers something you cannot see.
+
+### FIX. Problems found reviewing my own changes
+
+Each was reproduced with a failing test first (`tests/test_regressions.py`, `tests/test_gui.py`).
+
+- "Remind me to take daily vitamins at 9" read "daily" as a repeat and failed. Adverbs now count only when used as a time.
+- A task mentioning a past time ("what I started this morning") was refused. It is now saved as written.
+- Hiding to the tray during a spoken reply left the reply-command microphone on. It now closes.

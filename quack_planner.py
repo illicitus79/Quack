@@ -307,7 +307,8 @@ def format_when(timestamp):
     return f"{value:%A, %B} {value.day}{year} at {value.hour % 12 or 12}:{value:%M %p}"
 
 
-def _scheduled_body(body, default_time=DEFAULT_TIME):
+def _scheduled_body(body, default_time=DEFAULT_TIME, *, forgiving=False):
+    """Split trailing schedule words from the text. With forgiving, an unusable casual time stays in the text."""
     for match in SCHEDULE_WORD.finditer(body):
         title = body[:match.start()].rstrip(" ,:")
         if not title:
@@ -319,6 +320,8 @@ def _scheduled_body(body, default_time=DEFAULT_TIME):
         try:
             return title, parse_when(body[match.start():], default_time=default_time)
         except ValueError as error:
+            if forgiving and timeless:
+                continue
             if match.group().casefold().startswith("due ") or str(error) != TIME_HELP:
                 raise
             if re.match(rf"(?:on )?{DAY}{DAY_TIME_SEPARATOR}at\b", _key(body[match.start():])):
@@ -371,7 +374,7 @@ class Planner:
             return result.lastrowid, True
 
     def add_task_from_text(self, text):
-        body, due = _scheduled_body(text, self.default_time)
+        body, due = _scheduled_body(text, self.default_time, forgiving=True)
         number, created = self.add_task(body, due)
         return number, created, body, due
 

@@ -598,6 +598,7 @@ class Quack:
             self.set_ready()
         if self.hands_free_enabled:
             self.stop_automatic()
+        self.stop_reply_listener()
         self.root.withdraw()
         if not self.busy and not self.settings_active:
             # Let go of the speech models while idle. They load again when next used.
@@ -955,7 +956,7 @@ class Quack:
         if playback is not self.reply_playback or playback.finished.is_set() or playback.stopped.is_set():
             return
         self.phase = "Reply paused" if playback.paused else "Speaking"
-        if self.audio_ready:
+        if self.audio_ready and not (self.settings.keep_in_tray and self.root.state() == "withdrawn"):
             echo = playback.echo_filter
             listener = HandsFreeListener(lambda event: self.hear_reply_command(playback, event), command_only=True,
                                          filter_audio=echo.filter_mic if echo is not None else None)

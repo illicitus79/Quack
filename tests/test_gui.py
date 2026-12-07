@@ -164,3 +164,22 @@ def test_conversation_is_kept_only_when_asked(app):
     assert "Restored your last conversation" in app.transcript.get("1.0", "end")
     app.clear_chat()
     assert not quack_history.HISTORY_PATH.exists()
+
+
+def test_no_microphone_while_hidden(app):
+    closed = []
+
+    class Listener:
+        def close(self):
+            closed.append(True)
+
+    app.settings = replace(app.settings, keep_in_tray=True)
+    app.reply_listener = Listener()
+    app.shell = type("Shell", (), {"notify_user": lambda *args: None, "close": lambda self: None, "has_icon": True})()
+    app.hide_to_tray()
+    assert closed and app.reply_listener is None
+    app.audio_ready = True
+    playback = quack.ReplyPlayback()
+    app.reply_playback = playback
+    app.start_reply_listener(playback)
+    assert app.reply_listener is None

@@ -9,8 +9,9 @@ from datetime import datetime, time, timedelta
 
 WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _UNIT = rf"(?:day|weekday|week|month|morning|afternoon|evening|night|{'|'.join(WEEKDAY_NAMES)})s?"
-REPEAT = re.compile(rf"\b(?:(?:every|each) (?P<unit>{_UNIT})|(?P<adverb>daily|weekly|monthly)|on (?P<days>weekdays))\b",
-                    re.IGNORECASE)
+# "Daily at 9" repeats. "The daily report" and "take daily vitamins" only describe something.
+_ADVERB = r"(?<!\bthe )(?<!\ba )(?<!\bmy )(?<!\bour )(?P<adverb>daily|weekly|monthly)(?=\s*$|\s*,|\s+(?:at|on|in the)\b)"
+REPEAT = re.compile(rf"\b(?:(?:every|each) (?P<unit>{_UNIT})|{_ADVERB}|on (?P<days>weekdays))\b", re.IGNORECASE)
 SPEC = re.compile(r"(daily|weekdays|weekly:[0-6]|monthly:(?:[1-9]|[12]\d|3[01]))@(\d\d):(\d\d)")
 
 

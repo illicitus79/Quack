@@ -41,3 +41,8 @@ def test_tasks_and_reminders(notebook):
 def test_ordinary_chat_is_not_a_command(notebook):
     for text in ("Why is the sky blue?", "Tell me a joke.", "Can you help me plan a trip?"):
         assert say(notebook, text) is None
+
+
+def test_notes_start_with_a_capital_but_keep_names(notebook):
+    assert say(notebook, "Take a note that the bins go out on Tuesday.") == "Saved your note. The bins go out on Tuesday."
+    assert say(notebook, "Take a note: iPhone charger is in the drawer") == "Saved your note. iPhone charger is in the drawer"

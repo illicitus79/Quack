@@ -131,6 +131,14 @@ def _name(text):
     return text.strip().strip('"“”').strip()
 
 
+def _capitalized(text):
+    """Start a note with a capital, leaving names such as iPhone or eBay as written."""
+    first = re.match(r"[^\W\d_]+", text)
+    if first and first[0].islower():
+        return text[0].upper() + text[1:]
+    return text
+
+
 def _numbered(items):
     return "\n".join(f"{index}. {item}" for index, item in enumerate(items, 1))
 
@@ -397,6 +405,7 @@ class Notebook:
                     topic = suggested_topic
             elif topic is None and suggest_topic is not None:
                 topic = suggest_topic(content, self.note_topics())
+            content = _capitalized(content)
             title = self.save_note(content, topic)
             confirmation = f"Saved your note under {title}." if title else "Saved your note."
             return f"{confirmation} {content}"

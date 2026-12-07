@@ -22,6 +22,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R5 | Launcher checks the selected models | Done |
 | R6 | Isolate the virtual environment | Done |
 | B1 | Time and date questions | Done |
+| B3 | Capitalize typed notes | Done |
 
 ## Decisions and notes
 
@@ -86,3 +87,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Other date-related questions ("Is it the weekend yet?") now send today's date with that one message.
 - **Decision (differs from the plan):** the date is *not* in the system prompt. Tested there, `hermes3` announced the date in greetings. Parentheses around it confused granite. A plain sentence before the question worked on both and keeps Ollama's cache.
 - **Limitation:** neither model counts days reliably. "How many days until Christmas?" gave 15, 21 and 45 in tests (correct: 18), so counting questions do not get the date and the model should say it cannot tell.
+
+### B3. Capitalize typed notes
+
+- Notes are saved with a capital first letter. Words with their own capitals (iPhone, eBay) are left alone. No model call.

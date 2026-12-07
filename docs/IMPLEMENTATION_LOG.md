@@ -46,7 +46,7 @@ Upgrading a copy of the main PC's notebook (database version 0 to 2) left every 
 | B1 | Time and date questions | Done |
 | B3 | Capitalize typed notes | Done |
 | P1 | Reduce idle wakeups | Done |
-| P2 | Cheaper microphone level meter | Done |
+| P2 | Cheaper microphone level meter | **Reverted** (slowed spoken stop) |
 | R4 | Only one running copy | Done |
 | A3 | Respect OLLAMA_HOST | Done |
 | N1 | Delete and edit notes and tasks | Done |
@@ -138,6 +138,8 @@ Upgrading a copy of the main PC's notebook (database version 0 to 2) left every 
 - Measured on the main PC: idle CPU fell from 2.86 to 0.52 ms per second.
 
 ### P2. Cheaper microphone level meter
+
+**Reverted after you reported that "stop" no longer worked promptly.** With other threads busy, as during a spoken reply, the NumPy version stalled the audio callback for up to 62 ms at the 95th percentile (1136-sample blocks), against 0.17 ms for the original. I had only measured it idle. The original code is back. The note below is what was originally done.
 
 - The level is computed with NumPy, with the same result.
 - Measured on the main PC: 25.2 to 2.3 microseconds per audio block.

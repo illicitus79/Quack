@@ -94,3 +94,12 @@ def test_settings_window_round_trips_every_option(app, monkeypatch):
     app.open_preferences()
     assert app.preferences.draft() == app.settings
     app.preferences.close()
+
+
+def test_snooze_from_the_alert(app):
+    app.notebook.planner.add_reminder("stretch", int(time.time()) - 5, "daily@09:00")
+    app.show_due_reminders(app.notebook.planner.reminders(through=time.time()))
+    app.snooze_reminders(3600)
+    assert app.reminder_alert is None
+    reminder = app.notebook.planner.reminders()[0]
+    assert reminder.due_at > time.time() + 3500 and reminder.repeat == "daily@09:00"

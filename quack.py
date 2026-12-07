@@ -465,13 +465,24 @@ class Quack:
                 self.append("NOTICE", f"Reminder · {reminder.body}")
         if reminders:
             if self.reminder_alert is None:
-                self.reminder_alert = ReminderAlert(self.root, self.dismiss_reminders)
+                self.reminder_alert = ReminderAlert(self.root, self.dismiss_reminders, self.snooze_reminders)
             self.reminder_alert.show(reminders)
         elif self.reminder_alert is not None:
             self.reminder_alert.window.destroy()
             self.reminder_alert = None
         if self.notebook_window is not None and self.notebook_window.window.winfo_exists():
             self.notebook_window.refresh()
+
+    def snooze_reminders(self, seconds):
+        alert = self.reminder_alert
+        if alert is None:
+            return
+        try:
+            self.notebook.planner.snooze_reminders([reminder.id for reminder in alert.reminders], seconds)
+        except (OSError, sqlite3.Error):
+            messagebox.showerror("Reminder", "Quack couldn’t snooze the reminders. Try again.", parent=alert.window)
+            return
+        self.show_due_reminders([])
 
     def dismiss_reminders(self):
         alert = self.reminder_alert

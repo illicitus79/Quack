@@ -4,7 +4,8 @@ from datetime import datetime
 from tkinter import font, messagebox, simpledialog
 
 from quack_notebook import UNCATEGORIZED
-from quack_planner import format_when, parse_when
+from quack_planner import format_when
+from quack_repeat import describe
 from quack_theme import BODY, BORDER, INK, MUTED, PAPER, SOFT, WHITE
 
 
@@ -280,6 +281,8 @@ class NotebookWindow:
             due_at = getattr(item, "due_at", None)
             if due_at is not None:
                 label += f" · {format_when(due_at)}"
+            if repeat := getattr(item, "repeat", None):
+                label += f" · {describe(repeat)}"
             self.checklist.insert("end", label)
             if completed:
                 self.checklist.itemconfigure(index, fg=MUTED)
@@ -393,10 +396,10 @@ class NotebookWindow:
         elif self.view_kind == "reminders":
             text = self.ask("Add reminder", "What should Quack remind you about?")
             if text and text.strip():
-                when = self.ask("Reminder time", "When? For example, ‘in 10 minutes’ or ‘tomorrow at 9 AM’.")
+                when = self.ask("Reminder time", "When? For example, ‘in 10 minutes’, ‘tomorrow at 9 AM’ or ‘every Monday’.")
                 if when is not None:
-                    default_time = self.notebook.planner.default_time
-                    self.change(lambda: self.notebook.planner.add_reminder(text, parse_when(when, default_time=default_time)))
+                    planner = self.notebook.planner
+                    self.change(lambda: planner.add_reminder(text, *planner.schedule(when)))
 
     def remove_entry(self):
         item = self.selected_item()

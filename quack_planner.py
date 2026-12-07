@@ -4,6 +4,8 @@ import threading
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from quack_repeat import REPEAT, describe, next_occurrence
+
 
 PLANNER_SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -46,6 +48,7 @@ NOT_BEFORE_A_DEADLINE = re.compile(
     r"a|an|and|or|than|like|next|this|coming|on)|['’]s)$", re.IGNORECASE,
 )
 DEFAULT_TIME = "9 AM"
+SNOOZE_SECONDS = 600
 SMALL_NUMBERS = dict(zip(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
     range(20),
@@ -247,6 +250,57 @@ def parse_when(source, *, now=None, default_time=DEFAULT_TIME):
     return timestamp
 
 
+def parse_repeat(source, *, now=None, default_time=DEFAULT_TIME):
+    """Read a schedule such as 'every Monday at 9'. Return (first time, repeat spec)."""
+    now = datetime.now() if now is None else now
+    source = _normalized(source)
+    match = REPEAT.search(source)
+    unit = (match["unit"] or match["adverb"] or match["days"]).casefold()
+    rest = f"{source[:match.start()]} {source[match.end():]}"
+    rest = " ".join(rest.replace(",", " ").split())
+    period = None
+    if unit.rstrip("s") in PERIOD_HOURS:
+        period, unit = unit.rstrip("s"), "day"
+    elif found := PERIOD.search(rest):
+        period = found["period"] or "tonight"
+        rest = f"{rest[:found.start()]} {rest[found.end():]}"
+
+    if match["days"] or unit.startswith("weekday"):
+        rule = "weekdays"
+    elif unit in ("day", "days", "daily"):
+        rule = "daily"
+    elif unit.rstrip("s") in WEEKDAYS:
+        rule = f"weekly:{WEEKDAYS.index(unit.rstrip('s'))}"
+    elif unit.startswith("week"):
+        named = re.search(rf"\b(?:on )?({'|'.join(WEEKDAYS)})s?\b", rest)
+        rule = f"weekly:{WEEKDAYS.index(named[1]) if named else now.weekday()}"
+        if named:
+            rest = rest.replace(named[0], " ")
+    else:
+        numbered = re.search(r"\b(?:on )?(?:the )?(\d{1,2})(?:st|nd|rd|th)\b", rest)
+        day = int(numbered[1]) if numbered else now.day
+        if not 1 <= day <= 31:
+            raise ValueError("That date doesn’t exist.")
+        rule = f"monthly:{day}"
+        if numbered:
+            rest = rest.replace(numbered[0], " ")
+
+    clock = " ".join(rest.split()).removeprefix("at ").removesuffix(" at").removesuffix(" on")
+    if clock:
+        local_time = _clock(clock)
+        if period not in (None, "morning") and not clock.endswith(("am", "pm")) and 1 <= local_time.hour <= 11:
+            local_time = local_time.replace(hour=local_time.hour + 12)
+    elif period:
+        local_time = time(PERIOD_HOURS[period])
+    else:
+        try:
+            local_time = clock_time(default_time)
+        except ValueError:
+            local_time = clock_time(DEFAULT_TIME)
+    spec = f"{rule}@{local_time:%H:%M}"
+    return next_occurrence(spec, now), spec
+
+
 def format_when(timestamp):
     value = datetime.fromtimestamp(timestamp)
     year = f", {value.year}" if value.year != datetime.now().year else ""
@@ -285,6 +339,7 @@ class Reminder:
     id: int
     body: str
     due_at: int
+    repeat: str | None = None
 
 
 class Planner:
@@ -339,7 +394,7 @@ class Planner:
     def reminders(self, *, through=None):
         with self.connect() as db:
             rows = db.execute("""
-                SELECT id, body, due_at FROM reminders
+                SELECT id, body, due_at, repeat FROM reminders
                 WHERE state = 'pending' AND (:through IS NULL OR due_at <= :through)
                 ORDER BY due_at, id
             """, {"through": through})
@@ -351,16 +406,28 @@ class Planner:
                 "SELECT min(due_at) FROM reminders WHERE state = 'pending' AND due_at > ?", (after,),
             ).fetchone()[0]
 
-    def add_reminder(self, body, due_at):
+    def schedule(self, text):
+        """Return (due time, repeat spec) for text such as 'tomorrow at 9' or 'every Monday'."""
+        if REPEAT.search(text):
+            return parse_repeat(text, default_time=self.default_time)
+        return parse_when(text, default_time=self.default_time), None
+
+    def add_reminder(self, body, due_at, repeat=None):
         body = body.strip()
         if not body:
             raise ValueError("What should I remind you about?")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT id FROM reminders WHERE body_key = ? AND due_at = ? AND state = 'pending'", (_key(body), due_at)).fetchone()
+            row = db.execute(
+                "SELECT id FROM reminders WHERE body_key = ? AND due_at = ? AND repeat IS ? AND state = 'pending'",
+                (_key(body), due_at, repeat),
+            ).fetchone()
             if row is not None:
                 return row[0]
-            number = db.execute("INSERT INTO reminders (body, body_key, due_at) VALUES (?, ?, ?)", (body, _key(body), due_at)).lastrowid
+            number = db.execute(
+                "INSERT INTO reminders (body, body_key, due_at, repeat) VALUES (?, ?, ?, ?)",
+                (body, _key(body), due_at, repeat),
+            ).lastrowid
         self.reminders_changed.set()
         return number
 
@@ -372,10 +439,43 @@ class Planner:
         self.reminders_changed.set()
         return number, body
 
-    def dismiss_reminders(self, numbers):
+    def dismiss_reminders(self, numbers, *, now=None):
+        """Finish one-time reminders and move repeating ones to their next time."""
+        now = datetime.now() if now is None else now
         with self.connect() as db:
-            db.executemany("UPDATE reminders SET state = 'dismissed' WHERE id = ? AND state = 'pending'", ((number,) for number in numbers))
+            db.execute("BEGIN IMMEDIATE")
+            for number in numbers:
+                row = db.execute(
+                    "SELECT due_at, repeat FROM reminders WHERE id = ? AND state = 'pending'", (number,),
+                ).fetchone()
+                if row is None:
+                    continue
+                following = next_occurrence(row[1], max(now, datetime.fromtimestamp(row[0], tz=now.tzinfo)))
+                if following is None:
+                    db.execute("UPDATE reminders SET state = 'dismissed' WHERE id = ?", (number,))
+                else:
+                    db.execute("UPDATE reminders SET due_at = ? WHERE id = ?", (following, number))
         self.reminders_changed.set()
+
+    def snooze_reminders(self, numbers, seconds, *, now=None):
+        due_at = math.ceil((datetime.now() if now is None else now).timestamp() + seconds)
+        with self.connect() as db:
+            db.executemany("UPDATE reminders SET due_at = ? WHERE id = ? AND state = 'pending'",
+                           ((due_at, number) for number in numbers))
+        self.reminders_changed.set()
+        return due_at
+
+    def _snooze_reply(self, reference, duration):
+        seconds = _duration(_whole_fractions(_key(duration))) if duration else SNOOZE_SECONDS
+        if reference:
+            with self.connect() as db:
+                numbers = [self._matching_entry(db, reference, reminder=True)[0]]
+        else:
+            numbers = [reminder.id for reminder in self.reminders(through=datetime.now().timestamp())]
+            if not numbers:
+                return "No reminders are due. Say ‘snooze reminder 2’ to postpone a particular one."
+        due_at = self.snooze_reminders(numbers, seconds)
+        return f"Snoozed until {format_when(due_at)}."
 
     @staticmethod
     def _matching_entry(db, reference, *, reminder):
@@ -407,19 +507,34 @@ class Planner:
             return str(error)
 
     def _reply(self, text):
+        snooze = re.fullmatch(r"snooze(?: (?:my |the |that |this )?reminder(?: (?!for )(.+?))?)?(?: (?:for |by )(.+))?",
+                              text, re.IGNORECASE)
+        if snooze:
+            return self._snooze_reply(snooze[1], snooze[2])
         reminder = re.fullmatch(r"(?:remind me|(?:set|add|create) (?:a )?reminder)(?:\s+(.+))?", text, re.IGNORECASE)
         if reminder:
             message = reminder[1] or ""
             timing = re.fullmatch(r"(.+?)\s+(?:to|about)\s+(.+)", message, re.IGNORECASE)
+            repeat = None
             if timing and not message.casefold().startswith(("to ", "about ")):
-                schedule = re.sub(r"^for\s+", "", timing[1], flags=re.IGNORECASE)
-                due, body = parse_when(schedule, default_time=self.default_time), timing[2]
+                due, repeat = self.schedule(re.sub(r"^for\s+", "", timing[1], flags=re.IGNORECASE))
+                body = timing[2]
             else:
-                body, due = _scheduled_body(re.sub(r"^(?:to|about)\s+", "", message, flags=re.IGNORECASE), self.default_time)
+                wanted = re.sub(r"^(?:to|about)\s+", "", message, flags=re.IGNORECASE)
+                if recurring := REPEAT.search(wanted):
+                    # "Water the plants at 9 every Monday": the clock time belongs to the schedule.
+                    start = recurring.start()
+                    if clock := re.search(r"\s+at\s+[\d:. apm]+$", wanted[:start].rstrip(), re.IGNORECASE):
+                        start = clock.start()
+                    body = wanted[:start].strip(" ,")
+                    due, repeat = self.schedule(wanted[start:])
+                else:
+                    body, due = _scheduled_body(wanted, self.default_time)
             if due is None:
                 return TIME_HELP
-            number = self.add_reminder(body, due)
-            return f"Reminder {number} set for {format_when(due)}. {body}."
+            number = self.add_reminder(body, due, repeat)
+            again = f", repeating {describe(repeat)}" if repeat else ""
+            return f"Reminder {number} set for {format_when(due)}{again}. {body}."
 
         task = re.fullmatch(r"(?:(?:add|create|make) (?:a |new )?task(?:[:,]?\s+(?:to\s+)?(.+))?|add (.+?) to (?:my )?tasks)", text, re.IGNORECASE)
         if task:
@@ -446,7 +561,13 @@ class Planner:
             status = listing["status"]
             if label == "reminders":
                 rows = self.reminders()
-                return "Your reminders.\n" + "\n".join(f"Reminder {r.id}. {r.body}, {format_when(r.due_at)}." for r in rows) if rows else "You have no pending reminders."
+                if not rows:
+                    return "You have no pending reminders."
+                return "Your reminders.\n" + "\n".join(
+                    f"Reminder {r.id}. {r.body}, {format_when(r.due_at)}"
+                    f"{f', repeating {describe(r.repeat)}' if r.repeat else ''}."
+                    for r in rows
+                )
             tasks = self.tasks(completed={"open": False, "pending": False, "active": False, "completed": True}.get(status))
             if not tasks:
                 return "No matching tasks."

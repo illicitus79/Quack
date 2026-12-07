@@ -100,6 +100,8 @@ Say or type any of these in the main window.
 | Delete a task | “Delete task 2.” then “Yes.” |
 | Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Set a reminder at 3.45 PM on coming Tuesday about my call.” |
 | Use everyday times | “Remind me tomorrow to call mum.” / “…in half an hour…” / “…tonight at 8…” / “…on December 12…” |
+| Repeat a reminder | “Remind me every Monday at 9 to water the plants.” (also every day, weekday, week or month) |
+| Snooze | “Snooze.” / “Snooze reminder 1 for half an hour.” |
 | View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
 Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Saved topics appear beneath **All notes** in the **Notes & lists** sidebar. Use **Search notes** to find notes by text or topic. In chat, Quack shows the matching saved text and reads it aloud when **Speak replies** is on.
@@ -110,7 +112,7 @@ Adding an item creates the named list if it does not exist. Commas separate mult
 
 Quack understands days (“tomorrow”, “Friday”, “next week”, “December 12”), parts of the day (“this evening”, “tonight at 8”) and durations (“in half an hour”). A day without a time uses 9 AM; change it under **Settings → Extras**. Say months by name rather than as numbers.
 
-Reminders are one-time alerts in your PC’s local time. Quack displays them in a desktop popup while it is running, including when minimized. A reminder that becomes due while Quack is closed appears the next time you open it. Task deadlines help organize tasks. Set a reminder separately when you want a popup.
+Reminders are alerts in your PC’s local time. A repeating reminder moves to its next time when you dismiss it, and **Cancel** ends the whole series. The popup can snooze for 10 minutes or an hour without changing the usual time. Quack displays them in a desktop popup while it is running, including when minimized. A reminder that becomes due while Quack is closed appears the next time you open it. Task deadlines help organize tasks. Set a reminder separately when you want a popup.
 
 ## Local data
 

@@ -9,6 +9,8 @@ from contextlib import closing
 MIGRATIONS = (
     # 1: when each note was saved. Notes from before this have no date.
     ("ALTER TABLE notes ADD COLUMN created_at INTEGER",),
+    # 2: the schedule of a repeating reminder, empty for a one-time reminder.
+    ("ALTER TABLE reminders ADD COLUMN repeat TEXT",),
 )
 
 

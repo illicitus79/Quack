@@ -32,6 +32,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | N2 | Understand more time phrases | Done |
 | N4 | Note dates | Done |
 | N5 | Clear checked items | Done |
+| N3 | Repeating reminders and snooze | Done |
 
 ## Decisions and notes
 
@@ -155,3 +156,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 ### N5. Clear checked items
 
 - By voice or text (with a "yes"), and in **Manage list → Clear checked items**.
+
+### N3. Repeating reminders and snooze
+
+- Migration 2 adds `reminders.repeat`. Daily, weekdays, weekly and monthly, by voice, text or the window.
+- Snooze buttons in the popup, and "snooze" by voice (10 minutes unless you say otherwise).
+- **Decision:** the time of day is stored in the repeat rule, so a snooze never shifts later occurrences. A monthly reminder on the 31st uses the last day of shorter months.
+- **Note:** if you move the notebook back to the previous Quack, dismissing a repeating reminder there ends the series.
+- Tasks do not repeat; "every Monday" in a task stays part of its text.

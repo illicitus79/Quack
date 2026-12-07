@@ -61,6 +61,7 @@ class Settings:
     reply_echo_filter: bool = False
     reply_volume: int = 100
     strict_wake_detection: bool = True
+    split_list_items_with_model: bool = False
 
     @property
     def qwen_cuda_voice(self):

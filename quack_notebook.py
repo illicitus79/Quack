@@ -7,6 +7,7 @@ from pathlib import Path
 
 from quack_confirm import Confirmation
 from quack_database import prepare_database
+from quack_items import checked_split, may_hold_several, split_items as split_phrase
 from quack_planner import PLANNER_SCHEMA, Planner
 from quack_wake import words
 
@@ -412,7 +413,7 @@ class Notebook:
             raise LookupError(f"I couldn’t find ‘{item}’ on your {title} list.")
         return title, *row
 
-    def reply(self, text, *, suggest_topic=None, prepare_note=None):
+    def reply(self, text, *, suggest_topic=None, prepare_note=None, split_items=None):
         answered = self.confirmation.answer(text)
         if answered is not None:
             return answered
@@ -426,12 +427,12 @@ class Notebook:
             if match:
                 values = tuple(original[start:end] if start >= 0 else None for start, end in match.regs[1:])
                 try:
-                    return self._apply(action, values, original, suggest_topic, prepare_note)
+                    return self._apply(action, values, original, suggest_topic, prepare_note, split_items)
                 except (LookupError, ValueError) as error:
                     return str(error)
         return None
 
-    def _apply(self, action, values, original, suggest_topic, prepare_note):
+    def _apply(self, action, values, original, suggest_topic, prepare_note, split_items):
         if action == "help":
             return HELP
         if action in ("delete_note", "delete_last_note"):
@@ -521,7 +522,9 @@ class Notebook:
         if action == "create_list":
             return f"Created your {name} list." if self.create_list(name) else f"You already have a {name} list."
         if action == "add_items":
-            items = [item.strip() for item in re.split(r",\s*(?:and\s+)?", values[0], flags=re.IGNORECASE) if item.strip()]
+            items = split_phrase(values[0])
+            if split_items is not None and len(items) == 1 and may_hold_several(items[0]):
+                items = checked_split(items[0], split_items(items[0]) or ()) or items
             if not items:
                 return "Say the item you’d like to add and the list name."
             title, added = self.add_items(name, items)

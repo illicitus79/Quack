@@ -223,6 +223,31 @@ class OllamaChat:
             options["num_gpu"] = 0
         return options
 
+    def split_items(self, phrase):
+        """Ask the model where one list item ends and the next begins. None if it cannot say."""
+        try:
+            self.ensure_server()
+            response = self._request("/api/chat", {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": (
+                        "Split the dictated shopping or to-do phrase into separate items. Keep every word, "
+                        "in order. Keep common pairs such as salt and pepper together as one item."
+                    )},
+                    {"role": "user", "content": phrase[:300]},
+                ],
+                "format": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+                           "required": ["items"]},
+                "stream": False,
+                "think": False,
+                "keep_alive": "5m",
+                "options": self._model_options(temperature=0, num_ctx=2048, num_predict=128),
+            }, timeout=20)
+            items = json.loads(response["message"]["content"])["items"]
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+            return None
+        return items if isinstance(items, list) else None
+
     def suggest_note_topic(self, body, topics):
         return self.prepare_note(body, topics, polish=False)[1]
 

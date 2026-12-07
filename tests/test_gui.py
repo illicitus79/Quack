@@ -1,4 +1,5 @@
 """Smoke test of the windows against temporary data. No microphone, models or Ollama."""
+import gc
 import time
 import tkinter as tk
 
@@ -7,6 +8,7 @@ import pytest
 import quack
 import quack_config
 import quack_notebook_window
+import quack_preferences
 from quack_notebook import Notebook
 
 
@@ -30,6 +32,7 @@ def app(tmp_path, monkeypatch):
     app = quack.Quack(root)
     yield app
     app.close()
+    gc.collect()  # Release Tk variables on this thread, not on a later background one.
 
 
 def test_notebook_views(app):
@@ -84,3 +87,10 @@ def test_edit_and_delete_from_the_window(app, monkeypatch):
     window.checklist.selection_set(0)
     window.remove_entry()
     assert app.notebook.planner.tasks() == []
+
+
+def test_settings_window_round_trips_every_option(app, monkeypatch):
+    monkeypatch.setattr(quack_preferences.Preferences, "refresh_models", lambda self: None)
+    app.open_preferences()
+    assert app.preferences.draft() == app.settings
+    app.preferences.close()

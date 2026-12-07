@@ -28,6 +28,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R4 | Only one running copy | Done |
 | A3 | Respect OLLAMA_HOST | Done |
 | N1 | Delete and edit notes and tasks | Done |
+| B2 | Split spoken list items | Done |
 
 ## Decisions and notes
 
@@ -125,3 +126,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - **Decision:** a spoken "yes" confirms, instead of undo or a trash can. Whisper can mishear, so Quack reads the note back first. This also avoids a schema change that an older Quack would misread (it would show "deleted" notes again).
 - **Decision:** cancelling a reminder needs no confirmation, as before.
 - **Seen, not changed (existing behavior):** "Add note paper to my shopping list" saves a note, and "Add task manager to my apps list" adds a task. Add such items in the window.
+
+### B2. Split spoken list items
+
+- "milk, eggs and bread" now saves three items. Known pairs such as "salt and pepper" stay together.
+- Optional model split for phrases without commas, in the new **Settings → Extras** tab, off by default.
+- The model's answer is used only if every word survives in order and no known pair is broken.
+- Live check, 8 phrases on each model: 15 of 16 correct. Granite split "fish and chips" (rejected by the check, kept whole); `hermes3` split "strawberry jam" in two.
+- **Decision:** new optional switches go in an **Extras** tab because Setup options is full.

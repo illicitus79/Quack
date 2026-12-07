@@ -34,6 +34,13 @@ SETUP_OPTIONS = {
     "accelerated_qwen_cuda": "Use accelerated Qwen CUDA synthesis",
     "reply_echo_filter": "Filter speaker echo for spoken reply controls",
 }
+# Optional features. All are off by default so a small PC behaves as before.
+EXTRA_OPTIONS = {
+    "split_list_items_with_model": (
+        "Split spoken list items with the chat model",
+        "For phrases without commas, such as “milk eggs and bread”. Adds one short model call to that turn.",
+    ),
+}
 
 
 class Preferences:
@@ -49,7 +56,7 @@ class Preferences:
         self.reply_volume = tk.IntVar(owner.root, original.reply_volume)
         self.strict_wake_detection = tk.BooleanVar(owner.root, original.strict_wake_detection)
         self.setup_options = {
-            field: tk.BooleanVar(owner.root, getattr(original, field)) for field in SETUP_OPTIONS
+            field: tk.BooleanVar(owner.root, getattr(original, field)) for field in (*SETUP_OPTIONS, *EXTRA_OPTIONS)
         }
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=14)
         self.window.title("Quack · Settings")
@@ -123,6 +130,8 @@ class Preferences:
         self.acceleration_button.grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.note(options, row + 3, "Audio tests open the microphone or load the voice only when you start a test.")
 
+        self.build_extras(self.tab(tabs, "Extras"))
+
         footer = tk.Frame(self.window, bg=PAPER)
         footer.pack(side="bottom", fill="x", pady=(10, 0), before=tabs)
         self.progress = ttk.Progressbar(footer, mode="determinate")
@@ -141,6 +150,16 @@ class Preferences:
         self.save_button.pack(side="right")
         self.owner.button(footer, "Close", self.close).pack(side="right", padx=(0, 8))
         self.sync()
+
+    def build_extras(self, extras):
+        row = 0
+        for field, (label, explanation) in EXTRA_OPTIONS.items():
+            button = tk.Checkbutton(extras, text=label, variable=self.setup_options[field], command=self.sync,
+                                    bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
+            button.grid(row=row, column=0, columnspan=2, sticky="w")
+            self.option_buttons.append(button)
+            self.note(extras, row + 1, explanation)
+            row += 2
 
     def build_center(self, center):
         center.columnconfigure(0, weight=1, uniform="model_cards")

@@ -700,7 +700,10 @@ class Quack:
                 if answer is not None:
                     self.notebook.confirmation.forget()
                 else:
-                    answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note)
+                    split_items = self.chat.split_items if self.settings.split_list_items_with_model else None
+                    answer = self.notebook.reply(
+                        text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note, split_items=split_items,
+                    )
                 if answer is None:
                     self.events.put(("phase", "Thinking"))
                     self.reply_to_chat(text, playback)

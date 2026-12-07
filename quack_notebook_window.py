@@ -1,5 +1,6 @@
 import sqlite3
 import tkinter as tk
+from datetime import datetime
 from tkinter import font, messagebox, simpledialog
 
 from quack_notebook import UNCATEGORIZED
@@ -74,6 +75,7 @@ class NotebookWindow:
         self.body.pack(side="left", fill="both", expand=True)
         self.body.tag_configure("topic", font=("Bahnschrift", 12, "bold"))
         self.body.tag_configure("selected", background=SOFT)
+        self.body.tag_configure("date", foreground=MUTED, font=("Consolas", 9))
         self.note_actions = tk.Frame(reader, bg=WHITE)
         self.edit_note_button = tk.Button(self.note_actions, text="Edit note", command=self.edit_note, font=BODY, bg=SOFT, fg=INK)
         self.edit_note_button.pack(side="left", padx=(0, 5))
@@ -159,6 +161,7 @@ class NotebookWindow:
         groups = {}
         for note_id, topic, body in entries:
             groups.setdefault(topic if grouped else "", []).append((note_id, body))
+        saved = self.notebook.note_times()
         self.body.configure(state="normal")
         for topic in sorted(groups, key=lambda name: (name == UNCATEGORIZED, name.casefold())):
             if topic:
@@ -167,6 +170,10 @@ class NotebookWindow:
                 tag = f"note-{note_id}"
                 self.note_bodies[note_id] = body
                 self.body.insert("end", body, tag)
+                if note_id in saved:
+                    when = datetime.fromtimestamp(saved[note_id])
+                    year = "" if when.year == datetime.now().year else f", {when.year}"
+                    self.body.insert("end", f"  {when:%b} {when.day}{year}", "date")
                 self.body.insert("end", "\n\n")
                 self.body.tag_bind(tag, "<Button-1>", lambda _event, number=note_id: self.select_note(number))
         self.body.configure(state="disabled")

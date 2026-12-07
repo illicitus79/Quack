@@ -30,6 +30,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | N1 | Delete and edit notes and tasks | Done |
 | B2 | Split spoken list items | Done |
 | N2 | Understand more time phrases | Done |
+| N4 | Note dates | Done |
 
 ## Decisions and notes
 
@@ -143,3 +144,9 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - **Decision:** "tonight" said after 8 PM means an hour from now instead of failing.
 - **Decision:** a day with no time is not treated as a deadline after words such as *from, for, about, last, every*, so "review the report from Monday" stays a plain task.
 - **Behavior change:** "Add a task to send the form on Friday" now gets a 9 AM Friday deadline. Before, it was a task with no deadline.
+
+### N4. Note dates
+
+- Migration 1 adds `notes.created_at`. Older notes stay undated.
+- The window shows each note's date, and notes can be read by today, yesterday, this week, last week or this month.
+- The first start after updating backs up the notebook to `notebook.sqlite3.bak-v0`. The previous version of Quack can still use the upgraded notebook (tested).

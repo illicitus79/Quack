@@ -80,6 +80,7 @@ Say or type any of these in the main window.
 | Find and read notes | “Is there any note related to point of sale?” / “What does my note about the bins say?” |
 | File a matching note under a topic | “File my note about the bins under Home.” |
 | Read a note | “Read my latest note.” |
+| Read notes by date | “Show my notes from this week.” (also today, yesterday, last week, this month) |
 | Change a note | “Change my note about the bins to say the bins go out on Monday.” then “Yes.” |
 | Delete a note | “Delete my note about the bins.” / “Delete my latest note.” then “Yes.” |
 | Create a named list | “Create a list called weekend errands.” |

@@ -6,7 +6,10 @@ from contextlib import closing
 # Entry n upgrades the database from version n to n + 1. Only ever append to this tuple:
 # databases that already ran an entry will not run it again, so an edit never reaches them.
 # Keep changes additive so an older Quack can still use an upgraded notebook.
-MIGRATIONS = ()
+MIGRATIONS = (
+    # 1: when each note was saved. Notes from before this have no date.
+    ("ALTER TABLE notes ADD COLUMN created_at INTEGER",),
+)
 
 
 def _backup(db, path, version):

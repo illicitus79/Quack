@@ -1,8 +1,10 @@
 import re
 import sqlite3
 import threading
+import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from quack_confirm import Confirmation
@@ -63,6 +65,7 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("edit_note", rf"(?:edit|change|update) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) to(?: say)?(?:\s*[:,]\s*|\s+)([\s\S]+)"),
     ("delete_task", rf"{DELETE} {OWNER}task (?!.*\blist\b)(.+)"),
     ("delete_reminder", rf"{DELETE} {OWNER}reminder (?!.*\blist\b)(.+)"),
+    ("dated_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:from )?(today|yesterday|this week|last week|this month)"),
     ("note_topics", rf"(?:{NOTE_SHOW} {OWNER}note topics|what note topics do i have)"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:{TOPIC_PREFIX}|for (?:the )?topic )(.+)"),
@@ -185,7 +188,9 @@ class Notebook:
 
     def save_note(self, body, topic=None):
         with self._connect() as db:
-            note_id = db.execute("INSERT INTO notes (body) VALUES (?)", (body,)).lastrowid
+            note_id = db.execute(
+                "INSERT INTO notes (body, created_at) VALUES (?, ?)", (body, int(time.time())),
+            ).lastrowid
             return self._set_note_topic(db, note_id, topic) if topic else None
 
     @staticmethod
@@ -206,6 +211,25 @@ class Notebook:
     def note_entries(self, text="", *, topic=None):
         """Return (id, topic, body) for each matching note, newest first."""
         return self._note_rows(text, topic=topic)
+
+    def note_times(self):
+        """Return {note id: time saved} for the notes that have a date."""
+        with self._connect() as db:
+            return dict(db.execute("SELECT id, created_at FROM notes WHERE created_at IS NOT NULL"))
+
+    def notes_from(self, period, today=None):
+        today = today or date.today()
+        monday = today - timedelta(days=today.weekday())
+        first, last = {
+            "today": (today, today),
+            "yesterday": (today - timedelta(days=1), today - timedelta(days=1)),
+            "this week": (monday, today),
+            "last week": (monday - timedelta(days=7), monday - timedelta(days=1)),
+            "this month": (today.replace(day=1), today),
+        }[period]
+        saved = self.note_times()
+        return [body for note_id, _, body in self.note_entries()
+                if note_id in saved and first <= datetime.fromtimestamp(saved[note_id]).date() <= last]
 
     def update_note(self, note_id, body):
         body = body.strip()
@@ -435,6 +459,12 @@ class Notebook:
     def _apply(self, action, values, original, suggest_topic, prepare_note, split_items):
         if action == "help":
             return HELP
+        if action == "dated_notes":
+            period = " ".join(values[0].casefold().split())
+            notes = self.notes_from(period)
+            if not notes:
+                return f"I found no dated notes from {period}."
+            return f"Here are your notes from {period}.\n{_numbered(notes)}"
         if action in ("delete_note", "delete_last_note"):
             if action == "delete_note":
                 note_id, body = self._one_note(_name(values[0]))

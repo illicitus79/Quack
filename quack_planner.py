@@ -1,5 +1,6 @@
 import math
 import re
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
@@ -195,6 +196,8 @@ class Reminder:
 class Planner:
     def __init__(self, connect):
         self.connect = connect
+        # Set whenever a reminder changes, so the watcher can sleep until the next one is due.
+        self.reminders_changed = threading.Event()
 
     def tasks(self, completed=None):
         with self.connect() as db:
@@ -238,6 +241,12 @@ class Planner:
             """, {"through": through})
             return [Reminder(*row) for row in rows]
 
+    def next_reminder_time(self, after):
+        with self.connect() as db:
+            return db.execute(
+                "SELECT min(due_at) FROM reminders WHERE state = 'pending' AND due_at > ?", (after,),
+            ).fetchone()[0]
+
     def add_reminder(self, body, due_at):
         body = body.strip()
         if not body:
@@ -247,18 +256,22 @@ class Planner:
             row = db.execute("SELECT id FROM reminders WHERE body_key = ? AND due_at = ? AND state = 'pending'", (_key(body), due_at)).fetchone()
             if row is not None:
                 return row[0]
-            return db.execute("INSERT INTO reminders (body, body_key, due_at) VALUES (?, ?, ?)", (body, _key(body), due_at)).lastrowid
+            number = db.execute("INSERT INTO reminders (body, body_key, due_at) VALUES (?, ?, ?)", (body, _key(body), due_at)).lastrowid
+        self.reminders_changed.set()
+        return number
 
     def cancel_reminder(self, reference):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             number, body = self._matching_entry(db, reference, reminder=True)
             db.execute("UPDATE reminders SET state = 'cancelled' WHERE id = ?", (number,))
-            return number, body
+        self.reminders_changed.set()
+        return number, body
 
     def dismiss_reminders(self, numbers):
         with self.connect() as db:
             db.executemany("UPDATE reminders SET state = 'dismissed' WHERE id = ? AND state = 'pending'", ((number,) for number in numbers))
+        self.reminders_changed.set()
 
     @staticmethod
     def _matching_entry(db, reference, *, reminder):

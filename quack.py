@@ -27,6 +27,11 @@ from quack_theme import (
 from quack_wake import WakeGate
 
 
+BUSY_POLL_MS = 40
+IDLE_POLL_MS = 250
+MAX_REMINDER_WAIT = 60  # Also covers the PC waking from sleep or its clock changing.
+
+
 class Quack:
     def __init__(self, root):
         self.root = root
@@ -68,7 +73,7 @@ class Quack:
         self.build()
         self.set_ready()
         self.check_notebook()
-        self.poll_timer = self.root.after(40, self.poll)
+        self.poll_timer = self.root.after(BUSY_POLL_MS, self.poll)
         threading.Thread(target=self.watch_reminders, daemon=True).start()
 
     def check_notebook(self):
@@ -431,9 +436,13 @@ class Quack:
 
     def watch_reminders(self):
         previous = []
+        planner = self.notebook.planner
         while not self.closed.is_set():
+            planner.reminders_changed.clear()
             try:
-                due = self.notebook.planner.reminders(through=time.time())
+                now = time.time()
+                due = planner.reminders(through=now)
+                upcoming = planner.next_reminder_time(now)
             except (OSError, sqlite3.Error):
                 # A temporarily unavailable notebook can be retried without acknowledging any reminders.
                 self.closed.wait(5)
@@ -441,7 +450,9 @@ class Quack:
             if due != previous:
                 self.events.put(("reminders_due", due))
                 previous = due
-            self.closed.wait(1)
+            delay = MAX_REMINDER_WAIT if upcoming is None else upcoming - time.time()
+            if not self.closed.is_set():
+                planner.reminders_changed.wait(min(MAX_REMINDER_WAIT, max(0.2, delay)))
 
     def show_due_reminders(self, reminders):
         previous = {reminder.id for reminder in self.reminder_alert.reminders} if self.reminder_alert else set()
@@ -926,10 +937,12 @@ class Quack:
             else:
                 self.append(event, value)
         if not self.closed.is_set():
-            self.poll_timer = self.root.after(40, self.poll)
+            active = self.busy or self.recording or self.hands_free_listener is not None
+            self.poll_timer = self.root.after(BUSY_POLL_MS if active else IDLE_POLL_MS, self.poll)
 
     def close(self):
         self.closed.set()
+        self.notebook.planner.reminders_changed.set()
         if self.poll_timer is not None:
             self.root.after_cancel(self.poll_timer)
             self.poll_timer = None

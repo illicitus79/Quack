@@ -51,3 +51,13 @@ def test_due_reminder_alert(app):
     assert app.reminder_alert is not None
     app.dismiss_reminders()
     assert app.reminder_alert is None
+
+
+def test_reminder_watcher_wakes_for_a_new_reminder(app):
+    time.sleep(0.5)  # Let the watcher settle into its long wait.
+    app.notebook.planner.add_reminder("tea", int(time.time()) + 2)
+    deadline = time.monotonic() + 6
+    while app.reminder_alert is None and time.monotonic() < deadline:
+        app.root.update()
+        time.sleep(0.05)
+    assert app.reminder_alert is not None

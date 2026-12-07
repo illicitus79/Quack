@@ -123,12 +123,13 @@ class ReplyPlayback:
                 return action
         return None
 
-    def play(self, wav_data, text, on_start=None):
+    def play(self, audio, text, on_start=None):
+        """Play WAV bytes, or a stream that is still being generated."""
         import sounddevice as sd
 
         if not self.wait_to_play():
             return
-        with wave.open(io.BytesIO(wav_data), "rb") as wav:
+        with wave.open(io.BytesIO(audio), "rb") if isinstance(audio, bytes) else audio as wav:
             channels, rate = wav.getnchannels(), wav.getframerate()
             widths = {1: "uint8", 2: "int16", 3: "int24", 4: "int32"}
             dtype = widths[wav.getsampwidth()]

@@ -4,11 +4,12 @@ import threading
 import tkinter as tk
 from dataclasses import fields
 from functools import partial
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
-from quack_audio import Microphone, Speech, playback_ready, transcription_ready
+from quack_audio import Microphone, Speech, compressed_voice_ready, playback_ready, transcription_ready
 from quack_chat import split_sentences
 from quack_config import EXPRESSIVE_ENGINE, MAX_AWAKE_MUSIC_VOLUME, PIPER_ENGINE, SPEAKERS, SPEECH_ENGINES, VOICE_STYLES, Settings
+from quack_gguf import engine_folder, missing_files
 from quack_models import (
     PIPER_VOICES, WHISPER_MODELS, download_piper, download_qwen, download_whisper,
     install_qwen_acceleration, install_qwen_runtime, piper_choices, piper_voices,
@@ -80,7 +81,8 @@ class Preferences:
         self.reply_volume = tk.IntVar(owner.root, original.reply_volume)
         self.strict_wake_detection = tk.BooleanVar(owner.root, original.strict_wake_detection)
         self.setup_options = {
-            field: tk.BooleanVar(owner.root, getattr(original, field)) for field in (*SETUP_OPTIONS, *EXTRA_OPTIONS)
+            field: tk.BooleanVar(owner.root, getattr(original, field))
+            for field in (*SETUP_OPTIONS, *EXTRA_OPTIONS, "compressed_qwen_voice")
         }
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=14)
         self.window.title("Quack · Settings")
@@ -134,7 +136,6 @@ class Preferences:
         self.note(listening, 8, "Music plays between turns and pauses when you speak or Quack replies.")
 
         options = self.tab(tabs, "Setup options")
-        self.option_buttons = []
         for row, (field, label) in enumerate(SETUP_OPTIONS.items()):
             button = tk.Checkbutton(options, text=label, variable=self.setup_options[field], command=self.sync,
                                     bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
@@ -236,6 +237,20 @@ class Preferences:
         self.runtime_button, self.qwen_button = self.actions(
             self.qwen_panel, 4, ("Install runtime", self.install_runtime), ("Download model", self.download_selected_qwen),
         )
+        self.compressed_option = tk.Checkbutton(
+            self.qwen_panel, text="Use the compressed 4-bit voice (faster)", command=self.sync,
+            variable=self.setup_options["compressed_qwen_voice"],
+            bg=WHITE, fg=INK, activebackground=WHITE, selectcolor=WHITE, font=BODY,
+        )
+        self.compressed_option.grid(row=5, column=0, columnspan=2, sticky="w")
+        self.option_buttons = [self.compressed_option]
+        self.folder_row = tk.Frame(self.qwen_panel, bg=WHITE)
+        self.folder_row.columnconfigure(1, weight=1)
+        self.folder_row.grid(row=6, column=0, columnspan=2, sticky="ew")
+        self.folder_entry = self.entry(self.folder_row, 0, "Voice folder", "compressed_voice_folder")
+        self.folder_entry.bind("<KeyRelease>", lambda _event: self.sync())
+        self.browse_button = self.owner.button(self.folder_row, "Browse", self.choose_voice_folder)
+        self.browse_button.grid(row=0, column=2, padx=(6, 0))
         self.preview_button = self.actions(voice, 4, ("Preview voice", self.preview_voice))[0]
 
     def actions(self, parent, row, *actions):
@@ -355,13 +370,36 @@ class Preferences:
         expressive = settings.speech_engine == EXPRESSIVE_ENGINE
         self.style_menu.configure(state="readonly" if expressive and not self.working else "disabled")
         self.style_entry.configure(state=available if expressive and settings.style == "Custom" else "disabled")
+        offered = expressive and settings.qwen_device == "CUDA"
+        self.compressed_option.configure(state=available if offered else "disabled")
+        if settings.compressed_voice_selected:
+            self.folder_row.grid()
+            for widget in (self.folder_entry, self.browse_button):
+                widget.configure(state=available)
+            if compressed_voice_ready(settings):
+                self.voice_status.configure(text="Compressed voice ready · Chat model runs on the GPU too")
+            else:
+                self.voice_status.configure(text="Compressed voice files are not in this folder.")
+        else:
+            self.folder_row.grid_remove()
         runtime = qwen_runtime_ready(settings.qwen_device)
         model = qwen_downloaded(settings.speech_engine)
         self.runtime_button.configure(state="disabled" if runtime else available)
         self.qwen_button.configure(state="disabled" if model else available)
         runtime_state = f"{settings.qwen_device} runtime ready" if runtime else f"{settings.qwen_device} runtime missing"
         model_state = "Model ready" if model else "Model missing"
-        self.voice_status.configure(text=f"{runtime_state} · {model_state}")
+        if not settings.compressed_voice_selected:
+            self.voice_status.configure(text=f"{runtime_state} · {model_state}")
+
+    def choose_voice_folder(self):
+        current = engine_folder(self.vars["compressed_voice_folder"].get())
+        chosen = filedialog.askdirectory(
+            parent=self.window, title="Folder with the compressed voice", mustexist=True,
+            initialdir=current if current.is_dir() else None,
+        )
+        if chosen:
+            self.vars["compressed_voice_folder"].set(os.path.normpath(chosen))
+            self.sync()
 
     def selection_changed(self, _event):
         if self.retry is not None:
@@ -557,7 +595,9 @@ class Preferences:
                 for sentence in sentences:
                     if playback.stopped.is_set():
                         break
-                    wav = speech.to_wav(sentence, previous=previous)
+                    wav = speech.synthesize(sentence, previous=previous, cancelled=playback.synthesis_cancelled)
+                    if wav is None:
+                        break
                     report("Playing the voice preview…")
                     playback.play(wav, sentence)
                     previous = sentence
@@ -593,6 +633,9 @@ class Preferences:
                 raise ValueError("Set up the selected speech model before applying.")
             if settings.speech_engine == EXPRESSIVE_ENGINE and settings.style == "Custom" and not settings.custom_style:
                 raise ValueError("Enter a custom voice instruction or select a preset style.")
+            if settings.compressed_voice_selected and not compressed_voice_ready(settings):
+                folder = engine_folder(settings.compressed_voice_folder)
+                raise ValueError(f"{folder} is missing {missing_files(folder)[0]}. Choose the compressed voice folder.")
             self.owner.apply_settings(settings)
         except (ValueError, RuntimeError, OSError) as error:
             self.status.set(str(error))
@@ -620,3 +663,5 @@ class Preferences:
             self.owner.preferences = None
         if was_active and not self.owner.busy:
             self.owner.set_ready()
+        if was_active:
+            self.owner.resume_models()

@@ -8,6 +8,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from quack_config import DEFAULT_PIPER_VOICE, PIPER_ENGINE, Settings
+from quack_gguf import CompressedVoice, engine_folder, missing_files
 from quack_models import expressive_python, piper_voices, qwen_downloaded, qwen_runtime_ready, whisper_path
 from quack_qwen import QwenVoice
 
@@ -43,7 +44,13 @@ def transcription_ready(settings):
             and _recognizer_path(settings.whisper_model) is not None)
 
 
+def compressed_voice_ready(settings):
+    return settings.compressed_voice_selected and not missing_files(engine_folder(settings.compressed_voice_folder))
+
+
 def playback_ready(settings):
+    if compressed_voice_ready(settings):
+        return True
     if settings.speech_engine == PIPER_ENGINE:
         return find_spec("piper") is not None and _piper_path(settings.piper_voice) is not None
     return qwen_runtime_ready(settings.qwen_device) and qwen_downloaded(settings.speech_engine)
@@ -161,7 +168,70 @@ class Speech:
         self.recognizer_lock = threading.Lock()
         self.voice = None
         self.qwen = None
+        self.compressed = None
+        self.compressed_problem = ""  # Set once the compressed voice has been given up on.
         self.last_voice_timing = {}
+
+    @property
+    def streaming(self):
+        """True while the compressed voice is the one that will speak."""
+        return (not self.compressed_problem and not (self.compressed and self.compressed.failed)
+                and compressed_voice_ready(self.settings))
+
+    def _compressed(self):
+        if self.compressed is None:
+            self.compressed = CompressedVoice(engine_folder(self.settings.compressed_voice_folder))
+        return self.compressed
+
+    def _check_compressed(self):
+        """Say once why the compressed voice is not being used."""
+        if self.compressed_problem or not self.settings.compressed_voice_selected or self.streaming:
+            return
+        if self.compressed is not None and self.compressed.failed:
+            self.compressed_problem = self.compressed.failed
+            self.compressed.close()
+        else:
+            folder = engine_folder(self.settings.compressed_voice_folder)
+            self.compressed_problem = f"The compressed voice has files missing from {folder}."
+        if self.on_notice is not None:
+            self.on_notice(f"{self.compressed_problem} Using the standard Qwen voice, with chat on the CPU.")
+
+    def synthesize(self, text, *, context="", previous="", slower=False, cancelled=None):
+        """Return WAV bytes, or a stream that can be played while it is generated. None if cancelled."""
+        self._check_compressed()
+        if self.streaming:
+            instruction = self.settings.voice_instruction(text, context=context, previous=previous, slower=slower)
+            voice = self._compressed()
+            try:
+                audio = voice.stream(text, self.settings.qwen_speaker, instruction, cancelled)
+            except (OSError, RuntimeError):
+                if voice.closed or (cancelled is not None and cancelled.is_set()):
+                    return None
+                if not voice.failed:
+                    raise
+                self._check_compressed()
+            else:
+                self.last_voice_timing = {"load": audio.load} if audio is not None else {}
+                return audio
+        return self.to_wav(text, context=context, previous=previous, slower=slower, cancelled=cancelled)
+
+    def preload(self):
+        """Start loading the compressed voice so that the first reply does not wait for it."""
+        if not self.streaming:
+            return
+        try:
+            self._compressed().start()
+        except (OSError, RuntimeError):
+            pass  # The first sentence reports it.
+
+    def release(self):
+        """Give back the compressed voice's GPU memory until it is next needed."""
+        if self.compressed is not None:
+            self.compressed.unload()
+
+    def cancel_pending(self):
+        if self.compressed is not None:
+            self.compressed.cancel()
 
     def transcribe(self, audio, *, hotwords=None):
         samples = _microphone_samples(audio)
@@ -195,7 +265,7 @@ class Speech:
     def to_wav(self, text, *, context="", previous="", slower=False, cancelled=None):
         if self.settings.speech_engine != PIPER_ENGINE:
             if self.qwen is None:
-                if not playback_ready(self.settings):
+                if not (qwen_runtime_ready(self.settings.qwen_device) and qwen_downloaded(self.settings.speech_engine)):
                     raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
                 self.qwen = QwenVoice(self.settings, self.on_notice)
             wav = self.qwen.to_wav(text, context=context, previous=previous, slower=slower, cancelled=cancelled)
@@ -218,6 +288,9 @@ class Speech:
         self.voice = PiperVoice.load(path)
 
     def close(self):
+        if self.compressed is not None:
+            voice, self.compressed = self.compressed, None
+            voice.close()
         if self.qwen is not None:
             voice, self.qwen = self.qwen, None
             voice.close()

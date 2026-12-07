@@ -71,10 +71,17 @@ class Settings:
     chat_reads_notebook: bool = False
     remember_chat: bool = False
     show_reply_timing: bool = False
+    compressed_qwen_voice: bool = False
+    compressed_voice_folder: str = ""
 
     @property
     def qwen_cuda_voice(self):
         return self.speech_engine in QWEN_MODELS and self.qwen_device == "CUDA"
+
+    @property
+    def compressed_voice_selected(self):
+        """The 4-bit copy exists only for the 1.7B voice on CUDA."""
+        return self.compressed_qwen_voice and self.speech_engine == EXPRESSIVE_ENGINE and self.qwen_device == "CUDA"
 
     @property
     def automatic_expression(self):

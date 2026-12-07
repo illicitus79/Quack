@@ -167,6 +167,7 @@ class OllamaChat:
     def __init__(self, model=MODEL, *, cpu_only=False):
         self.model = model
         self.cpu_only = cpu_only
+        self.keep_alive = "5m"  # How long Ollama keeps the model loaded after a request.
         self.url, self.local = ollama_address()
         self.last_stats = {}  # Speed of the latest streamed reply, as Ollama counted it.
         self.history = []
@@ -253,6 +254,24 @@ class OllamaChat:
             options["num_gpu"] = 0
         return options
 
+    def preload(self):
+        """Load the model before the first question. Failures are left for that question to report."""
+        try:
+            self.ensure_server()
+            # The same context size as a reply, or Ollama would load the model again for it.
+            self._request("/api/generate", {
+                "model": self.model, "keep_alive": self.keep_alive, "options": self._model_options(num_ctx=2048),
+            }, timeout=60)
+        except (OSError, RuntimeError, ValueError, HTTPException):
+            pass
+
+    def unload(self, model=None):
+        """Ask Ollama to free a model's memory now."""
+        try:
+            self._request("/api/generate", {"model": model or self.model, "keep_alive": 0}, timeout=3)
+        except (OSError, ValueError, HTTPException):
+            pass
+
     def split_items(self, phrase):
         """Ask the model where one list item ends and the next begins. None if it cannot say."""
         try:
@@ -270,7 +289,7 @@ class OllamaChat:
                            "required": ["items"]},
                 "stream": False,
                 "think": False,
-                "keep_alive": "5m",
+                "keep_alive": self.keep_alive,
                 "options": self._model_options(temperature=0, num_ctx=2048, num_predict=128),
             }, timeout=20)
             items = json.loads(response["message"]["content"])["items"]
@@ -329,7 +348,7 @@ class OllamaChat:
                 "format": schema,
                 "stream": False,
                 "think": False,
-                "keep_alive": "5m",
+                "keep_alive": self.keep_alive,
                 "options": self._model_options(temperature=0, num_ctx=2048, num_predict=512 if polish else 48),
             }, timeout=30)
             if response.get("done_reason") == "length":
@@ -404,7 +423,7 @@ class OllamaChat:
     def _request_reply(self, messages, *, stream=None, cancelled=None):
         payload = {
             "model": self.model, "messages": messages, "stream": stream is not None,
-            "keep_alive": "5m",
+            "keep_alive": self.keep_alive,
             # Thinking models would spend the short reply budget on hidden reasoning. Others ignore this.
             "think": False,
             "options": self._model_options(

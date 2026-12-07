@@ -67,6 +67,16 @@ class ReplyTimer:
     def synthesized(self, index, wav, voice_timing=None):
         self._mark(index, voice_to=self.clock(), audio=wav_seconds(wav), load=(voice_timing or {}).get("load", 0.0))
 
+    def first_audio(self, index, load=0.0):
+        """A streamed sentence is ready to start playing. Its length is not known yet."""
+        self._mark(index, voice_to=self.clock(), audio=0.0, load=load)
+
+    def streamed(self, index, audio_seconds, generate_seconds):
+        values = {"audio": audio_seconds}
+        if generate_seconds is not None:
+            values["generate"] = generate_seconds
+        self._mark(index, **values)
+
     def playing(self, index):
         self._mark(index, play_from=self.clock())
 
@@ -101,8 +111,10 @@ class ReplyTimer:
             })
             previous_text, previous_end = entry["text"], entry.get("play_to", entry["play_from"])
         audio = sum(item["audio_s"] for item in detail)
-        # The first sentence can include loading the voice model, which says nothing about its speed.
-        synthesis = sum(item["voice_s"] for item in detail) - first.get("load", 0.0)
+        # Loading the voice model says nothing about its speed. A streamed sentence reports its whole
+        # generation time, because the wait for its first audio is only part of that.
+        synthesis = sum(entry.get("generate", entry["voice_to"] - entry["voice_from"] - entry.get("load", 0.0))
+                        for entry in sentences)
         return {
             "pause_s": round(self.pause, 2),
             "hearing_s": round(heard - self.started, 2),

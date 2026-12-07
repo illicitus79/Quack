@@ -36,6 +36,7 @@ from quack_windows import SingleInstance, set_start_with_windows
 BUSY_POLL_MS = 40
 IDLE_POLL_MS = 250
 MAX_REMINDER_WAIT = 60  # Also covers the PC waking from sleep or its clock changing.
+AWAKE_KEEP_ALIVE = "1h"  # With the compressed voice, "Go to sleep" unloads the chat model sooner.
 
 
 class Quack:
@@ -44,9 +45,7 @@ class Quack:
         self.instance = instance
         self.settings = load_settings()
         quack_log.enabled = self.settings.setup_write_log
-        self.chat = OllamaChat(
-            self.settings.chat_model, cpu_only=self.settings.qwen_cuda_voice and self.settings.cpu_chat_for_qwen_cuda,
-        )
+        self.chat = OllamaChat(self.settings.chat_model)
         self.notebook = Notebook()
         self.notebook.planner.default_time = self.settings.default_reminder_time
         self.notebook_window = None
@@ -54,6 +53,7 @@ class Quack:
         self.microphone = Microphone()
         self.speech = Speech(self.settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.events = queue.Queue()
+        self.place_chat_model()
         self.awake_music = AwakeMusic(lambda error: self.events.put(("music_error", error)))
         self.status = tk.StringVar(root)
         self.selected_mode = tk.StringVar(root, "manual")
@@ -90,6 +90,37 @@ class Quack:
             self.update_sign_in_entry()  # Keeps the path right if the folder was moved.
         self.poll_timer = self.root.after(BUSY_POLL_MS, self.poll)
         threading.Thread(target=self.watch_reminders, daemon=True).start()
+
+    def place_chat_model(self):
+        """Choose whether the chat model uses the GPU, which depends on the voice that will speak."""
+        settings = self.settings
+        if settings.compressed_voice_selected:
+            # The compressed voice leaves room for it. The standard voice does not.
+            self.chat.cpu_only = not self.speech.streaming
+        else:
+            self.chat.cpu_only = settings.qwen_cuda_voice and settings.cpu_chat_for_qwen_cuda
+        self.chat.keep_alive = AWAKE_KEEP_ALIVE if settings.compressed_voice_selected else "5m"
+
+    def warm_up(self):
+        """Load the models for a conversation that is about to start."""
+        if not self.speech.streaming:
+            return
+        self.place_chat_model()
+        if self.speak_enabled.get():
+            self.speech.preload()
+        threading.Thread(target=self.chat.preload, daemon=True).start()
+
+    def resume_models(self):
+        """Opening Settings closed the voice. Load it again if a conversation is still on."""
+        if self.hands_free_enabled and (self.wake_gate is None or self.wake_gate.awake):
+            self.warm_up()
+
+    def release_models(self):
+        """Hand the GPU back when the compressed voice and the chat model are not wanted."""
+        if not self.settings.compressed_voice_selected:
+            return
+        self.speech.release()
+        threading.Thread(target=self.chat.unload, daemon=True).start()
 
     def check_notebook(self):
         try:
@@ -603,6 +634,7 @@ class Quack:
         self.root.withdraw()
         if not self.busy and not self.settings_active:
             # Let go of the speech models while idle. They load again when next used.
+            self.release_models()
             self.speech.close()
             self.speech = Speech(self.settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         if not self.told_about_tray:
@@ -613,12 +645,16 @@ class Quack:
         previous = self.settings
         save_settings(settings)
         self.speech.close()
+        changed = (settings.chat_model, settings.compressed_voice_selected) != (
+            previous.chat_model, previous.compressed_voice_selected)
+        if changed and previous.compressed_voice_selected:
+            threading.Thread(target=self.chat.unload, args=(previous.chat_model,), daemon=True).start()
         self.settings = settings
         quack_log.enabled = settings.setup_write_log
         self.notebook.planner.default_time = settings.default_reminder_time
         self.speech = Speech(settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.chat.model = settings.chat_model
-        self.chat.cpu_only = settings.qwen_cuda_voice and settings.cpu_chat_for_qwen_cuda
+        self.place_chat_model()
         self.model_label.configure(text=settings.chat_model)
         self.audio_ready = transcription_ready(settings)
         self.voice_ready = playback_ready(settings)
@@ -647,6 +683,8 @@ class Quack:
                 self.stop_automatic(str(error))
                 return
             self.hands_free_enabled = True
+            if self.wake_gate is None:
+                self.warm_up()
             if not self.busy:
                 self.start_hands_free_listener()
         self.update_controls()
@@ -873,14 +911,17 @@ class Quack:
                 "model": settings.chat_model, "chat_on_cpu": self.chat.cpu_only,
                 "voice": settings.speech_engine,
                 "voice_device": "CPU" if settings.speech_engine == PIPER_ENGINE else settings.qwen_device,
-                "accelerated": settings.qwen_cuda_voice and settings.accelerated_qwen_cuda,
-                "ahead": settings.qwen_cuda_voice and settings.buffer_qwen_sentences,
+                "compressed": self.speech.streaming,
+                "accelerated": (not self.speech.streaming and settings.qwen_cuda_voice
+                                and settings.accelerated_qwen_cuda),
+                "ahead": self.speech.streaming or (settings.qwen_cuda_voice and settings.buffer_qwen_sentences),
                 "interrupted": playback.interrupted,
             })
         if self.settings.show_reply_timing:
             self.events.put(("NOTICE", quack_timing.summary(record)))
 
     def reply_to_chat(self, text, playback):
+        self.place_chat_model()
         on_text = None
         if self.settings.live_reply_text:
             on_text = lambda reply: self.events.put(("reply_text", reply))
@@ -935,7 +976,8 @@ class Quack:
         try:
             if prepare and not self.closed.is_set():
                 self.speech.prepare_playback()
-            buffered = self.settings.qwen_cuda_voice and self.settings.buffer_qwen_sentences
+            # A streamed sentence plays as it is generated, so the next one is always prepared ahead.
+            buffered = self.speech.streaming or (self.settings.qwen_cuda_voice and self.settings.buffer_qwen_sentences)
             chunks = self.synthesize_sentences(sentences, playback, context, slower)
             with closing(prefetch_sentences(chunks) if buffered else chunks) as audio:
                 try:
@@ -951,6 +993,8 @@ class Quack:
                             continue
                         playback.play(wav, sentence, on_start=lambda number=index: timer.playing(number))
                         timer.played(index)
+                        if not isinstance(wav, bytes):
+                            timer.streamed(index, wav.seconds, wav.generate)
                 finally:
                     if buffered:
                         playback.cancel_synthesis()
@@ -958,6 +1002,8 @@ class Quack:
             if not playback.stopped.is_set():
                 quack_log.log_error("speech playback", error)
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
+        finally:
+            self.speech.cancel_pending()  # Nothing more of this reply will be heard.
 
     def synthesize_sentences(self, sentences, playback, context, slower):
         previous = ""
@@ -970,11 +1016,16 @@ class Quack:
                 self.events.put(("phase", "Preparing speech"))
             if timer is not None:
                 timer.synthesis_started(index, sentence)
-            wav = self.speech.to_wav(sentence, context=context, previous=previous, slower=slower, cancelled=cancelled)
+            wav = self.speech.synthesize(
+                sentence, context=context, previous=previous, slower=slower, cancelled=cancelled,
+            )
             if wav is None or self.closed.is_set() or playback.stopped.is_set():
                 return
             if timer is not None:
-                timer.synthesized(index, wav, self.speech.last_voice_timing)
+                if isinstance(wav, bytes):
+                    timer.synthesized(index, wav, self.speech.last_voice_timing)
+                else:
+                    timer.first_audio(index, self.speech.last_voice_timing.get("load", 0.0))
             previous = sentence
             yield sentence, wav
 
@@ -1055,6 +1106,10 @@ class Quack:
         was_awake = gate.awake
         _, message = gate.hear(text)
         if gate.awake != was_awake:
+            if gate.awake:
+                self.warm_up()
+            else:
+                self.release_models()
             self.busy = True
             self.stop_hands_free_listener()
             self.phase = "Waking" if gate.awake else "Going to sleep"
@@ -1181,6 +1236,8 @@ class Quack:
                 try:
                     self.speech.close()
                 finally:
+                    if self.settings.compressed_voice_selected:
+                        self.chat.unload()  # Otherwise it would hold the GPU for the rest of the hour.
                     self.chat.close()
                     self.root.destroy()
 

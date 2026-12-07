@@ -64,6 +64,7 @@ class NotebookWindow:
         self.manage_menu = tk.Menu(self.manage_button, tearoff=False)
         self.manage_menu.add_command(label="Rename list…", command=self.rename_list)
         self.manage_menu.add_command(label="Edit selected item…", command=self.rename_item)
+        self.manage_menu.add_command(label="Clear checked items…", command=self.clear_checked)
         self.manage_menu.add_command(label="Delete list…", command=self.delete_list)
         self.manage_button.configure(menu=self.manage_menu)
         self.reader_scroll = tk.Scrollbar(reader)
@@ -363,6 +364,15 @@ class NotebookWindow:
         title = self.list_title
         if messagebox.askyesno("Delete list", f"Delete ‘{title}’ and all its items?", parent=self.window):
             self.change(lambda: self.notebook.delete_list(title), ("notes", "All notes"))
+
+    def clear_checked(self):
+        title = self.list_title
+        checked = sum(item.completed for item in self.items)
+        if not checked:
+            messagebox.showinfo("Clear checked items", "Nothing on this list is checked off.", parent=self.window)
+            return
+        if messagebox.askyesno("Clear checked items", f"Remove {checked} checked from ‘{title}’?", parent=self.window):
+            self.change(lambda: self.notebook.clear_checked_items(title))
 
     def rename_item(self):
         item = self.selected_item()

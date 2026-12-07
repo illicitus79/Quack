@@ -89,6 +89,7 @@ Say or type any of these in the main window.
 | Edit or remove an item | “Rename stamps to postage on my weekend errands list.” / “Remove postage from my weekend errands list.” |
 | Check off an item | “Check off stamps on my weekend errands list.” |
 | Reopen an item | “Uncheck stamps on my weekend errands list.” |
+| Clear checked items | “Clear checked items from my weekend errands list.” then “Yes.” |
 | Read unchecked items | “What’s left on my weekend errands list?” |
 | Read a list | “What’s on my weekend errands list?” |
 | Find saved lists | “Show my lists.” |

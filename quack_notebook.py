@@ -60,6 +60,7 @@ TOPIC_NAME = r'(?:"[^"]+"|“[^”]+”|.+?)'
 LIST_REFERENCE = rf"{OWNER}(?:list (?:called|named) )?(.+?)(?: list)?"
 DELETE = r"(?:delete|remove|erase)"
 COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, pattern in (
+    ("clear_checked", rf"(?:clear|remove|delete) (?:all )?{OWNER}(?:checked(?: off)?|completed|done|ticked)(?: items)? (?:from|on|in|off) {LIST_REFERENCE}"),
     ("delete_last_note", rf"{DELETE} {OWNER}(?:last|latest|most recent) note"),
     ("delete_note", rf"{DELETE} {NOTE_SEARCH_REFERENCE} {NOTE_RELATION} (.+)"),
     ("edit_note", rf"(?:edit|change|update) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) to(?: say)?(?:\s*[:,]\s*|\s+)([\s\S]+)"),
@@ -403,6 +404,16 @@ class Notebook:
                 result = db.execute("DELETE FROM completed_list_items WHERE item_id = ?", (item_id,))
             return title, body, bool(result.rowcount)
 
+    def clear_checked_items(self, name):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            list_id, title = self._get_list(db, name)
+            removed = db.execute("""
+                DELETE FROM list_items
+                WHERE list_id = ? AND id IN (SELECT item_id FROM completed_list_items)
+            """, (list_id,)).rowcount
+            return title, removed
+
     def remove_list_item(self, name, item):
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -562,6 +573,17 @@ class Notebook:
                 return f"That’s already on your {title} list."
             return f"Added {', '.join(added)} to your {title} list."
 
+        if action == "clear_checked":
+            loaded = self.read_checklist(name)
+            if loaded is None:
+                return f"I couldn’t find a {name} list."
+            title, items = loaded
+            checked = sum(item.completed for item in items)
+            if not checked:
+                return f"Nothing is checked off on your {title} list."
+            noun = "item" if checked == 1 else "items"
+            return self._confirm(f"Remove {checked} checked {noun} from your {title} list? Say yes to remove.",
+                                 lambda: self.clear_checked_items(title), f"Cleared your {title} list.")
         if action == "remove_item":
             title, item = self.remove_list_item(name, _name(values[0]))
             return f"Removed {item} from your {title} list."

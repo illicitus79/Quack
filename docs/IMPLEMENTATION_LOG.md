@@ -31,6 +31,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | B2 | Split spoken list items | Done |
 | N2 | Understand more time phrases | Done |
 | N4 | Note dates | Done |
+| N5 | Clear checked items | Done |
 
 ## Decisions and notes
 
@@ -150,3 +151,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Migration 1 adds `notes.created_at`. Older notes stay undated.
 - The window shows each note's date, and notes can be read by today, yesterday, this week, last week or this month.
 - The first start after updating backs up the notebook to `notebook.sqlite3.bak-v0`. The previous version of Quack can still use the upgraded notebook (tested).
+
+### N5. Clear checked items
+
+- By voice or text (with a "yes"), and in **Manage list → Clear checked items**.

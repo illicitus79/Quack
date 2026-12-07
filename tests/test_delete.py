@@ -51,3 +51,13 @@ def test_list_commands_still_work(notebook):
     assert say(notebook, "Remove note paper from my shopping list").startswith("Removed note paper")
     notebook.add_items("apps", ["task manager"])  # "Add task …" by voice makes a task.
     assert say(notebook, "Remove task manager from my apps list").startswith("Removed task manager")
+
+
+def test_clear_checked_items(notebook):
+    notebook.add_items("shopping", ["milk", "eggs", "tea"])
+    assert say(notebook, "Clear checked items from my shopping list") == "Nothing is checked off on your shopping list."
+    notebook.set_list_item_completed("shopping", "milk", True)
+    notebook.set_list_item_completed("shopping", "tea", True)
+    assert say(notebook, "Remove completed items from my shopping list").startswith("Remove 2 checked items")
+    assert say(notebook, "Yes") == "Cleared your shopping list."
+    assert notebook.read_list("shopping")[1] == ["eggs"]

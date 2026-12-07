@@ -25,11 +25,27 @@ CREATE INDEX IF NOT EXISTS reminders_state_due ON reminders(state, due_at);
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 WEEKDAY = rf"(?:(?:next|this(?: coming)?|(?:the )?coming) )?(?:{'|'.join(WEEKDAYS)})"
-DAY = rf"(?:today|tomorrow|{WEEKDAY}|\d{{4}}-\d{{2}}-\d{{2}})"
+MONTHS = ("january", "february", "march", "april", "may", "june",
+          "july", "august", "september", "october", "november", "december")
+MONTH = rf"(?:{'|'.join(MONTHS)}|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b\.?"
+ORDINAL = r"\d{1,2}(?:st|nd|rd|th)?"
+MONTH_DATE = rf"(?:{MONTH} (?:the )?{ORDINAL}|{ORDINAL} (?:of )?{MONTH})(?:,? \d{{4}})?"
+DAY = rf"(?:today|tomorrow|next week|{WEEKDAY}|\d{{4}}-\d{{2}}-\d{{2}}|{MONTH_DATE})"
+DAY_IN_TEXT = re.compile(rf"(?<![\w'-])(?:on )?(?:the )?(?P<day>{DAY})(?![\w'-])")
+PERIOD = re.compile(r"(?<![\w'])(?:tonight|(?:(?P<lead>this|in the|at) )?(?P<period>morning|afternoon|evening|night))(?![\w'])")
+PERIOD_HOURS = {"morning": 9, "afternoon": 14, "evening": 18, "night": 20, "tonight": 20}
+PERIOD_ENDS = {"morning": 12, "afternoon": 18, "evening": 24, "night": 24, "tonight": 24}
 DAY_TIME_SEPARATOR = r"(?:\s*,\s*|\s+)"
-DATE_AND_TIME = re.compile(rf"(?:on )?({DAY}){DAY_TIME_SEPARATOR}(?:at\s+)?(.+)")
-TIME_AND_DATE = re.compile(rf"(?:at\s+)?(.+?){DAY_TIME_SEPARATOR}(?:on\s+)?({DAY})")
-SCHEDULE_WORD = re.compile(rf"\b(?:due\s+|in\s+|at\s+|(?:on\s+)?{DAY}(?=[\s,]|$))", re.IGNORECASE)
+SCHEDULE_WORD = re.compile(
+    rf"\b(?:due\s+|in\s+|at\s+|(?:(?:on\s+)?(?:the\s+)?{DAY}|tonight|this\s+(?:morning|afternoon|evening))(?=[\s,]|$))",
+    re.IGNORECASE,
+)
+# "The report from Monday" and "tickets for Friday" describe a thing rather than set a deadline.
+NOT_BEFORE_A_DEADLINE = re.compile(
+    r"(?:\b(?:from|for|about|of|the|last|since|until|till|after|before|with|my|our|every|each|by|"
+    r"a|an|and|or|than|like|next|this|coming|on)|['’]s)$", re.IGNORECASE,
+)
+DEFAULT_TIME = "9 AM"
 SMALL_NUMBERS = dict(zip(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
     range(20),
@@ -113,41 +129,115 @@ def _clock(source):
     return time(hour, minute)
 
 
-def parse_when(source, *, now=None):
-    """Return a UTC timestamp from a relative duration or a local calendar time."""
-    now = datetime.now() if now is None else now
-    source = _key(source.strip(" ,.!?")).removeprefix("due ")
-    source = re.sub(r"(?<![a-z])([ap])\s*\.?\s*m\.?(?=[\s,]|$)", r"\1m", source)
-    if source.startswith("in "):
-        return math.ceil(now.timestamp() + _duration(source[3:]))
+def _normalized(source):
+    return re.sub(r"(?<![a-z])([ap])\s*\.?\s*m\.?(?=[\s,]|$)", r"\1m", _key(source.strip(" ,.!?")))
 
-    dated = DATE_AND_TIME.fullmatch(source)
-    time_first = TIME_AND_DATE.fullmatch(source) if dated is None else None
-    if dated:
-        day, clock = dated.groups()
-    elif time_first:
-        clock, day = time_first.groups()
-    else:
-        day, clock = None, source.removeprefix("at ")
-    local_time = _clock(clock)
-    today = now.date()
-    target = today
-    weekday = day.split()[-1] if day else ""
+
+def clock_time(value):
+    """Read a time of day such as '9 AM' or '17:30'. Raise ValueError if it is not one."""
+    return _clock(_normalized(value))
+
+
+def _whole_fractions(source):
+    """Turn 'half an hour' and 'an hour and a half' into amounts the duration reader knows."""
+    source = re.sub(r"\b(?:a )?quarter (?:of )?an hour\b", "15 minutes", source)
+    source = re.sub(r"\b(?:a )?half (?:an )?hour\b", "30 minutes", source)
+    half = {"hour": "30 minutes", "day": "12 hours"}
+    for pattern in (r"\b([\w-]+) (hour|day)s? and a half\b", r"\b([\w-]+) and a half (hour|day)s?\b"):
+        source = re.sub(pattern, lambda match: f"{match[1]} {match[2]}s {half[match[2]]}", source)
+    return source
+
+
+def _split_when(source):
+    """Separate the day, the part of the day and the clock time of a schedule."""
+    day = period = None
+    if match := PERIOD.search(source):
+        period = match["period"] or "tonight"
+        if match["lead"] == "this" or period == "tonight":
+            day = "today"
+        source = f"{source[:match.start()]} {source[match.end():]}"
+    if match := DAY_IN_TEXT.search(source):
+        day = match["day"]
+        source = f"{source[:match.start()]} {source[match.end():]}"
+    clock = " ".join(source.replace(",", " ").split()).removeprefix("at ")
+    return day, period, clock.removesuffix(" at").removesuffix(" on")
+
+
+def _month_date(day, today):
+    numbers = [int(number) for number in re.findall(r"\d+", day)]
+    name = re.search(r"[a-z]{3,}", re.sub(r"\d+(?:st|nd|rd|th)|\bthe\b|\bof\b", " ", day))[0]
+    month = next(number for number, full in enumerate(MONTHS, 1) if full.startswith(name[:3]))
+    year = numbers[1] if len(numbers) > 1 else today.year
+    try:
+        target = date(year, month, numbers[0])
+        if len(numbers) == 1 and target < today:
+            target = target.replace(year=year + 1)
+    except ValueError as error:
+        raise ValueError("That date doesn’t exist.") from error
+    return target
+
+
+def _target_date(day, today):
+    if day is None or day == "today":
+        return today
     if day == "tomorrow":
-        target += timedelta(days=1)
-    elif weekday in WEEKDAYS:
+        return today + timedelta(days=1)
+    if day == "next week":
+        return today + timedelta(days=7)
+    weekday = day.split()[-1]
+    if weekday in WEEKDAYS:
         offset = (WEEKDAYS.index(weekday) - today.weekday()) % 7
         coming = day.startswith("next ") or "coming " in day
-        target += timedelta(days=offset or (7 if coming else 0))
-    elif day and day != "today":
+        return today + timedelta(days=offset or (7 if coming else 0))
+    if day[0].isdigit() and "-" in day:
         try:
-            target = date.fromisoformat(day)
+            return date.fromisoformat(day)
         except ValueError as error:
             raise ValueError(TIME_HELP) from error
+    return _month_date(day, today)
+
+
+def parse_when(source, *, now=None, default_time=DEFAULT_TIME):
+    """Return a UTC timestamp from a relative duration or a local calendar time.
+
+    A day without a time uses default_time.
+    """
+    now = datetime.now() if now is None else now
+    source = _normalized(source).removeprefix("due ").removeprefix("by ")
+    if source.startswith("in ") and not source.startswith("in the "):
+        return math.ceil(now.timestamp() + _duration(_whole_fractions(source[3:])))
+    if re.search(r"(?<!\d)\d{1,2}/\d{1,2}", source):
+        raise ValueError("Say the month by name, such as ‘December 12 at 9 AM.’")
+
+    day, period, clock = _split_when(source)
+    if clock:
+        local_time = _clock(clock)
+        if period not in (None, "morning") and not clock.endswith(("am", "pm")):
+            if period in ("night", "tonight") and local_time.hour == 12:
+                local_time = local_time.replace(hour=0)
+            elif 1 <= local_time.hour <= 11:
+                local_time = local_time.replace(hour=local_time.hour + 12)
+    elif period:
+        local_time = time(PERIOD_HOURS[period])
+    elif day:
+        try:
+            local_time = clock_time(default_time)
+        except ValueError:
+            local_time = clock_time(DEFAULT_TIME)
+    else:
+        raise ValueError(TIME_HELP)
+
+    today = now.date()
+    target = _target_date(day, today)
+    if period in ("night", "tonight") and local_time.hour == 0:
+        target += timedelta(days=1)
     candidate = datetime.combine(target, local_time, tzinfo=now.tzinfo)
+    if candidate <= now and day == "today" and period and not clock and now.hour < PERIOD_ENDS[period]:
+        # "Tonight" said after 8 PM still means later tonight.
+        candidate = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
     if candidate <= now and day is None:
         candidate += timedelta(days=1)
-    elif candidate <= now and weekday in WEEKDAYS:
+    elif candidate <= now and day.split()[-1] in WEEKDAYS:
         candidate += timedelta(days=7)
     if candidate <= now:
         raise ValueError("Choose a time in the future.")
@@ -163,13 +253,17 @@ def format_when(timestamp):
     return f"{value:%A, %B} {value.day}{year} at {value.hour % 12 or 12}:{value:%M %p}"
 
 
-def _scheduled_body(body):
+def _scheduled_body(body, default_time=DEFAULT_TIME):
     for match in SCHEDULE_WORD.finditer(body):
         title = body[:match.start()].rstrip(" ,:")
         if not title:
             continue
+        schedule = _normalized(body[match.start():])
+        timeless = not schedule.startswith(("due ", "in ", "at ")) and not _split_when(schedule)[2]
+        if timeless and NOT_BEFORE_A_DEADLINE.search(title):
+            continue
         try:
-            return title, parse_when(body[match.start():])
+            return title, parse_when(body[match.start():], default_time=default_time)
         except ValueError as error:
             if match.group().casefold().startswith("due ") or str(error) != TIME_HELP:
                 raise
@@ -196,6 +290,7 @@ class Reminder:
 class Planner:
     def __init__(self, connect):
         self.connect = connect
+        self.default_time = DEFAULT_TIME
         # Set whenever a reminder changes, so the watcher can sleep until the next one is due.
         self.reminders_changed = threading.Event()
 
@@ -221,7 +316,7 @@ class Planner:
             return result.lastrowid, True
 
     def add_task_from_text(self, text):
-        body, due = _scheduled_body(text)
+        body, due = _scheduled_body(text, self.default_time)
         number, created = self.add_task(body, due)
         return number, created, body, due
 
@@ -317,9 +412,10 @@ class Planner:
             message = reminder[1] or ""
             timing = re.fullmatch(r"(.+?)\s+(?:to|about)\s+(.+)", message, re.IGNORECASE)
             if timing and not message.casefold().startswith(("to ", "about ")):
-                due, body = parse_when(re.sub(r"^for\s+", "", timing[1], flags=re.IGNORECASE)), timing[2]
+                schedule = re.sub(r"^for\s+", "", timing[1], flags=re.IGNORECASE)
+                due, body = parse_when(schedule, default_time=self.default_time), timing[2]
             else:
-                body, due = _scheduled_body(re.sub(r"^(?:to|about)\s+", "", message, flags=re.IGNORECASE))
+                body, due = _scheduled_body(re.sub(r"^(?:to|about)\s+", "", message, flags=re.IGNORECASE), self.default_time)
             if due is None:
                 return TIME_HELP
             number = self.add_reminder(body, due)

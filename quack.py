@@ -42,6 +42,7 @@ class Quack:
             self.settings.chat_model, cpu_only=self.settings.qwen_cuda_voice and self.settings.cpu_chat_for_qwen_cuda,
         )
         self.notebook = Notebook()
+        self.notebook.planner.default_time = self.settings.default_reminder_time
         self.notebook_window = None
         self.reminder_alert = None
         self.microphone = Microphone()
@@ -500,6 +501,7 @@ class Quack:
         save_settings(settings)
         self.speech.close()
         self.settings = settings
+        self.notebook.planner.default_time = settings.default_reminder_time
         self.speech = Speech(settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.chat.model = settings.chat_model
         self.chat.cpu_only = settings.qwen_cuda_voice and settings.cpu_chat_for_qwen_cuda

@@ -29,6 +29,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | A3 | Respect OLLAMA_HOST | Done |
 | N1 | Delete and edit notes and tasks | Done |
 | B2 | Split spoken list items | Done |
+| N2 | Understand more time phrases | Done |
 
 ## Decisions and notes
 
@@ -134,3 +135,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - The model's answer is used only if every word survives in order and no known pair is broken.
 - Live check, 8 phrases on each model: 15 of 16 correct. Granite split "fish and chips" (rejected by the check, kept whole); `hermes3` split "strawberry jam" in two.
 - **Decision:** new optional switches go in an **Extras** tab because Setup options is full.
+
+### N2. Understand more time phrases
+
+- Days without a time, "half an hour", "an hour and a half", morning/afternoon/evening/tonight, "next week" and month names now work. The default time (9 AM) is in **Settings → Extras**.
+- **Decision:** numeric dates (12/12) are refused with a message, because day/month order is ambiguous. Month names only.
+- **Decision:** "tonight" said after 8 PM means an hour from now instead of failing.
+- **Decision:** a day with no time is not treated as a deadline after words such as *from, for, about, last, every*, so "review the report from Monday" stays a plain task.
+- **Behavior change:** "Add a task to send the form on Friday" now gets a 9 AM Friday deadline. Before, it was a task with no deadline.

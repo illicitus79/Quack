@@ -378,7 +378,8 @@ class NotebookWindow:
             if text and text.strip():
                 when = self.ask("Reminder time", "When? For example, ‘in 10 minutes’ or ‘tomorrow at 9 AM’.")
                 if when is not None:
-                    self.change(lambda: self.notebook.planner.add_reminder(text, parse_when(when)))
+                    default_time = self.notebook.planner.default_time
+                    self.change(lambda: self.notebook.planner.add_reminder(text, parse_when(when, default_time=default_time)))
 
     def remove_entry(self):
         item = self.selected_item()

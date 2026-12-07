@@ -62,6 +62,7 @@ class Settings:
     reply_volume: int = 100
     strict_wake_detection: bool = True
     split_list_items_with_model: bool = False
+    default_reminder_time: str = "9 AM"
 
     @property
     def qwen_cuda_voice(self):

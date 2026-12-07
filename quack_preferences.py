@@ -15,6 +15,7 @@ from quack_models import (
     qwen_acceleration_ready, qwen_downloaded, qwen_runtime_ready,
     whisper_choices, whisper_path,
 )
+from quack_planner import clock_time
 from quack_playback import ReplyPlayback
 from quack_setup import SETUP_LOG, log_setup, safe_detail
 from quack_theme import BODY, BORDER, INK, LIGHT_ACCENT, MUTED, PAPER, SOFT, WHITE
@@ -160,6 +161,8 @@ class Preferences:
             self.option_buttons.append(button)
             self.note(extras, row + 1, explanation)
             row += 2
+        self.entry(extras, row, "Time for a day without one", "default_reminder_time")
+        self.note(extras, row + 1, "Used for “remind me tomorrow” or a task due “Friday”.")
 
     def build_center(self, center):
         center.columnconfigure(0, weight=1, uniform="model_cards")
@@ -539,6 +542,10 @@ class Preferences:
         before = self.owner.settings
         try:
             WakeGate(settings.wake_phrase, settings.sleep_phrase)
+            try:
+                clock_time(settings.default_reminder_time)
+            except ValueError:
+                raise ValueError("Enter the default reminder time as, for example, 9 AM or 17:30.") from None
             if (settings.whisper_model, settings.whisper_device) != (before.whisper_model, before.whisper_device):
                 if not transcription_ready(settings):
                     raise ValueError("Download the selected Whisper model before applying.")

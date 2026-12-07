@@ -97,6 +97,7 @@ Say or type any of these in the main window.
 | Complete or reopen a task | “Mark task 2 done.” / “Reopen task 2.” |
 | Delete a task | “Delete task 2.” then “Yes.” |
 | Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Set a reminder at 3.45 PM on coming Tuesday about my call.” |
+| Use everyday times | “Remind me tomorrow to call mum.” / “…in half an hour…” / “…tonight at 8…” / “…on December 12…” |
 | View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
 Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Saved topics appear beneath **All notes** in the **Notes & lists** sidebar. Use **Search notes** to find notes by text or topic. In chat, Quack shows the matching saved text and reads it aloud when **Speak replies** is on.
@@ -104,6 +105,8 @@ Quack creates a topic when you name it for the first time. For a note without a 
 When you dictate a note, Quack uses the selected local Ollama model to tidy the grammar and punctuation before saving. If cleanup is unavailable, Quack saves the transcript. The reply shows the saved note and reads it aloud when **Speak replies** is on. To save dictated wording as transcribed, turn off **Clean up dictated notes before saving** under **Settings → Setup options**.
 
 Adding an item creates the named list if it does not exist. Commas separate multiple items, and a list with commas can end in “and” (“milk, eggs and bread”). Without commas the phrase stays one item. To have the chat model split such phrases, turn on **Settings → Extras → Split spoken list items with the chat model**. In **Notes & lists**, click a checkbox or select an item and choose **Check off** or **Uncheck**. Use **Manage list** to rename a list, edit the selected item, or confirm deletion. **Tasks** and **Reminders** have their own sections in the same window. Click a note to **Edit** or **Delete** it. Before Quack changes or deletes anything on request, it reads it back and waits for “yes”; any other reply keeps it.
+
+Quack understands days (“tomorrow”, “Friday”, “next week”, “December 12”), parts of the day (“this evening”, “tonight at 8”) and durations (“in half an hour”). A day without a time uses 9 AM; change it under **Settings → Extras**. Say months by name rather than as numbers.
 
 Reminders are one-time alerts in your PC’s local time. Quack displays them in a desktop popup while it is running, including when minimized. A reminder that becomes due while Quack is closed appears the next time you open it. Task deadlines help organize tasks. Set a reminder separately when you want a popup.
 

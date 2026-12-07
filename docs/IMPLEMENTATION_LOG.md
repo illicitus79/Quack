@@ -16,6 +16,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | B4 | Thinking models answer twice | Done |
 | B5 | Note cleanup rewrites dictation | Done (new item) |
 | R7 | Split quack.py | Done |
+| R2 | Database schema versioning | Done |
+| P3 | Prepare the database once | Done |
 
 ## Decisions and notes
 
@@ -43,3 +45,15 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - `NotebookWindow` moved to `quack_notebook_window.py` and `ReminderAlert` to `quack_reminder_alert.py`, unchanged. `quack.py` went from 1,286 to 955 lines.
 - Added `tests/test_gui.py`, which opens every notebook view and the reminder popup against temporary data.
 - **Decision:** done before the feature work rather than last, so new notebook and reminder features go straight into the smaller files.
+
+### R2. Database schema versioning
+
+- Added `quack_database.py`: the version is in `PRAGMA user_version`, migrations run in a transaction, and the database is copied to `notebook.sqlite3.bak-v<old>` before an upgrade.
+- A database from a newer Quack is left unchanged and Quack shows a notice.
+- **Decision:** migrations are an append-only tuple in code, with no migration framework or package. Note dates (N4) and repeating reminders (N3) each add their own entry.
+
+### P3. Prepare the database once
+
+- The schema now runs once per start instead of on every database call.
+- Measured on the main PC: one reminder check went from 1.43 ms to 0.55 ms.
+- Done in the same commit as R2 because both change the same connect path.

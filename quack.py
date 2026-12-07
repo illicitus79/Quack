@@ -66,8 +66,18 @@ class Quack:
         self.closed = threading.Event()
         self.build()
         self.set_ready()
+        self.check_notebook()
         self.poll_timer = self.root.after(40, self.poll)
         threading.Thread(target=self.watch_reminders, daemon=True).start()
+
+    def check_notebook(self):
+        try:
+            self.notebook.prepare()
+        except (OSError, sqlite3.Error) as error:
+            self.append("NOTICE", f"Quack couldn’t open the local notebook. {error}")
+            return
+        if self.notebook.newer_schema:
+            self.append("NOTICE", "Your notebook was saved by a newer Quack. Update Quack on this PC.")
 
     def build(self):
         root = self.root

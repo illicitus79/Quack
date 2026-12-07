@@ -1,9 +1,11 @@
 import re
 import sqlite3
+import threading
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from quack_database import prepare_database
 from quack_planner import PLANNER_SCHEMA, Planner
 from quack_wake import words
 
@@ -143,16 +145,24 @@ class Notebook:
     def __init__(self, path=DATABASE):
         self.path = Path(path)
         self.planner = Planner(self._connect)
+        self.newer_schema = False
+        self._prepared = False
+        self._prepare_lock = threading.Lock()
+
+    def prepare(self):
+        with self._prepare_lock:
+            if not self._prepared or not self.path.is_file():
+                self.newer_schema = prepare_database(self.path, SCHEMA + PLANNER_SCHEMA)
+                self._prepared = True
 
     @contextmanager
     def _connect(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.prepare()
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             db.execute("PRAGMA foreign_keys = ON")
             db.create_function("casefold", 1, str.casefold)
             db.create_function("note_body", 1, _note_body)
             db.create_function("note_search_text", 1, _note_search_text)
-            db.executescript(SCHEMA + PLANNER_SCHEMA)
             with db:
                 yield db
 

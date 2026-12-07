@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from quack_config import DEFAULT_CHAT_MODEL
+from quack_note_check import is_faithful
 
 MODEL = DEFAULT_CHAT_MODEL
 CHAT_REPLY_TOKENS = 384
@@ -256,7 +257,7 @@ class OllamaChat:
         cleaned = result.get("cleaned_note")
         if polish and isinstance(cleaned, str):
             cleaned = cleaned.strip()
-            if (any(char.isalnum() for char in cleaned)
+            if (is_faithful(original, cleaned)
                     and NOTE_NUMBERS.findall(cleaned) == NOTE_NUMBERS.findall(original)
                     and NOTE_CLOCK_PERIODS.findall(cleaned.lower()) == NOTE_CLOCK_PERIODS.findall(original.lower())):
                 body = cleaned

@@ -14,6 +14,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | --- | --- | --- |
 | R3 | Automated tests | Done |
 | B4 | Thinking models answer twice | Done |
+| B5 | Note cleanup rewrites dictation | Done (new item) |
 
 ## Decisions and notes
 
@@ -29,3 +30,9 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Measured before: `qwen3.5:4b` used all 384 tokens thinking, returned nothing, and Quack generated the reply again. After: streaming reply test went from 5.1 s to 0.5 s.
 - `hermes3:8b` and `granite3.1-moe:3b` do not think and accept the flag unchanged.
 - **Decision:** thinking is always off rather than a setting. Quack's replies are short spoken answers with a 384-token budget, which leaves no room to reason.
+
+### B5. Note cleanup rewrites dictation
+
+- Added `quack_note_check.py`; the model's tidied note is used only when it is faithful to the dictation.
+- Re-run on `granite3.1-moe:3b`: all rewrites are now rejected and its genuine grammar fixes are kept.
+- **Decision:** the check is strict. A good edit is sometimes refused, and the cost is only that the note keeps your exact words. A wrong note is worse than an untidy one.

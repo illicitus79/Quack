@@ -36,6 +36,7 @@ Small-PC impact: **Lighter** means the small PC gets faster or uses less, **None
 | [B2](#b2-spoken-lists-merge-into-one-item) | Split spoken list items correctly | S–M | None (opt-in fallback) | On, model fallback off |
 | [B3](#b3-typed-notes-keep-a-lowercase-start) | Capitalize typed notes | S | None | On |
 | [B4](#b4-thinking-models-answer-twice) | Stop thinking models from answering twice | S | Lighter | On |
+| [B5](#b5-the-small-model-rewrites-dictated-notes) | Stop note cleanup from rewriting dictation | S | None | On |
 | [N1](#n1-delete-and-edit-notes-and-tasks) | Delete and edit notes and tasks | M | None | On |
 | [N2](#n2-understand-more-time-phrases) | Understand more time phrases | M | None | On |
 | [N3](#n3-repeating-reminders-and-snooze) | Repeating reminders and snooze | M | None | On |
@@ -102,6 +103,14 @@ Optionally, add **today's date only** (not the time) at the **end** of the syste
 **Proposal.** Send `think: false` with chat requests, as note cleanup already does. Models without thinking accept it.
 
 **Small PC.** None for `granite3.1-moe:3b`, which does not think. Lighter if a thinking model is ever selected there.
+
+### B5. The small model rewrites dictated notes
+
+**Problem.** Found while testing `granite3.1-moe:3b`: note cleanup saved "the bins go out on Tuesday" as "The bins will be emptied on Tuesday", reworded "ask Priya whether…" to "Inquire Priya about…", and once appended "Existing topics: Home, Travel." to the note. The existing check only compared numbers and AM/PM.
+
+**Proposal.** Accept the model's text only if it adds no new content words, drops at most one, and keeps every negation. Otherwise save the transcript.
+
+**Small PC.** None. The check is a few lines of local code, with no extra model call.
 
 ---
 

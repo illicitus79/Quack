@@ -18,6 +18,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R7 | Split quack.py | Done |
 | R2 | Database schema versioning | Done |
 | P3 | Prepare the database once | Done |
+| R1 | Install new dependencies on update | Done |
 
 ## Decisions and notes
 
@@ -57,3 +58,10 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - The schema now runs once per start instead of on every database call.
 - Measured on the main PC: one reminder check went from 1.43 ms to 0.55 ms.
 - Done in the same commit as R2 because both change the same connect path.
+
+### R1. Install new dependencies on update
+
+- `quack_launch.py` stores a fingerprint of `requirements.txt` inside `.venv`. `Start Quack.cmd` installs again when it differs.
+- Without internet, packages already satisfied still pass. If an install fails, Quack opens anyway and retries next start.
+- The first start after this update runs one quick `pip install` on each PC.
+- Also: the launcher now calls `Setup Quack.cmd` by full path, which failed in shells that do not search the current folder.

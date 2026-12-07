@@ -9,6 +9,7 @@ from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from quack_clock import spoken_date
@@ -51,6 +52,25 @@ ABBREVIATION = re.compile(r"\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|e\.g|i\.e)\.$|\b(
 REPLY_LIMIT_NOTICE = "I reached the reply limit. Ask me for the rest in smaller parts."
 NOTE_NUMBERS = re.compile(r"\d+(?:[.,:/-]\d+)*")
 NOTE_CLOCK_PERIODS = re.compile(r"(?<=\d)\s*([ap])\.?\s*m\.?(?!\w)")
+
+
+def ollama_address(value=None):
+    """Return the URL to call, and whether it is this PC, from OLLAMA_HOST."""
+    if value is None:
+        value = os.environ.get("OLLAMA_HOST", "")
+    value = value.strip().rstrip("/")
+    explicit = "://" in value
+    try:
+        parts = urlsplit(value if explicit else f"http://{value}")
+        host = parts.hostname or "127.0.0.1"
+        port = parts.port or {"http": 80, "https": 443}[parts.scheme] if explicit else parts.port or 11434
+    except (ValueError, KeyError):
+        parts, host, port = urlsplit("http://"), "127.0.0.1", 11434
+    if host in ("0.0.0.0", "::"):  # A server's listen address. Connect to this PC.
+        host = "127.0.0.1"
+    local = host in ("127.0.0.1", "localhost", "::1")
+    netloc = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return f"{parts.scheme or 'http'}://{netloc}", local
 
 
 def _trim_reply_trailer(text, keep_recap):
@@ -119,6 +139,7 @@ class OllamaChat:
     def __init__(self, model=MODEL, *, cpu_only=False):
         self.model = model
         self.cpu_only = cpu_only
+        self.url, self.local = ollama_address()
         self.history = []
         self.opener = build_opener(ProxyHandler({}))
         self.owned_server = None
@@ -128,7 +149,7 @@ class OllamaChat:
     def _open_request(self, path, payload, timeout):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         req = Request(
-            f"http://127.0.0.1:11434{path}", data=body,
+            f"{self.url}{path}", data=body,
             headers={"Content-Type": "application/json"},
         )
         return self.opener.open(req, timeout=timeout)
@@ -164,6 +185,8 @@ class OllamaChat:
     def ensure_server(self):
         if self._reachable():
             return
+        if not self.local:
+            raise RuntimeError(f"Could not reach Ollama at {self.url}. Check OLLAMA_HOST and that the server is running.")
         with self.server_lock:
             if self.closed:
                 raise RuntimeError("The Ollama session has closed.")
@@ -176,7 +199,7 @@ class OllamaChat:
                     [executable, "serve"], stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW,
-                    env={**os.environ, "OLLAMA_HOST": "127.0.0.1:11434", "OLLAMA_NO_CLOUD": "1"},
+                    env={**os.environ, "OLLAMA_HOST": urlsplit(self.url).netloc, "OLLAMA_NO_CLOUD": "1"},
                 )
         deadline = time.monotonic() + 10
         while not self.closed and time.monotonic() < deadline:

@@ -26,6 +26,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | P1 | Reduce idle wakeups | Done |
 | P2 | Cheaper microphone level meter | Done |
 | R4 | Only one running copy | Done |
+| A3 | Respect OLLAMA_HOST | Done |
 
 ## Decisions and notes
 
@@ -110,3 +111,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 - A second launch now brings the open window to the front and exits.
 - Uses a named Windows mutex and event through `ctypes`, with no new package.
+
+### A3. Respect OLLAMA_HOST
+
+- Quack uses `OLLAMA_HOST` when set and `127.0.0.1:11434` otherwise. A `0.0.0.0` listen address is treated as this PC.
+- A server on another machine is never started locally. Pointing the small PC at the main PC's Ollama is now possible, but your messages then travel over your network.

@@ -1,4 +1,6 @@
-from quack_chat import OllamaChat
+import pytest
+
+from quack_chat import OllamaChat, ollama_address
 
 
 class FakeChat(OllamaChat):
@@ -40,3 +42,27 @@ def test_date_is_sent_only_with_date_questions():
     assert chat.history[0]["content"] == "Is it the weekend yet?"
     chat.reply("Tell me a joke.")
     assert chat.payloads[1]["messages"][-1]["content"] == "Tell me a joke."
+
+
+@pytest.mark.parametrize("value, url, local", [
+    ("", "http://127.0.0.1:11434", True),
+    ("0.0.0.0", "http://127.0.0.1:11434", True),
+    ("0.0.0.0:8080", "http://127.0.0.1:8080", True),
+    (":11500", "http://127.0.0.1:11500", True),
+    ("localhost:11434/", "http://localhost:11434", True),
+    ("192.168.1.20", "http://192.168.1.20:11434", False),
+    ("https://ollama.example", "https://ollama.example:443", False),
+    ("[::1]:11434", "http://[::1]:11434", True),
+    ("nonsense:port", "http://127.0.0.1:11434", True),
+])
+def test_ollama_address(value, url, local):
+    assert ollama_address(value) == (url, local)
+
+
+def test_remote_server_is_not_started_locally(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "192.168.1.20")
+    chat = OllamaChat()
+    monkeypatch.setattr(chat, "_reachable", lambda: False)
+    with pytest.raises(RuntimeError, match="192.168.1.20"):
+        chat.ensure_server()
+    assert chat.owned_server is None

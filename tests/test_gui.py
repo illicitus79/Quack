@@ -1,0 +1,53 @@
+"""Smoke test of the windows against temporary data. No microphone, models or Ollama."""
+import time
+import tkinter as tk
+
+import pytest
+
+import quack
+import quack_config
+from quack_notebook import Notebook
+
+
+def _tk_root():
+    # Creating a second Tcl interpreter in one process fails now and then on Windows.
+    for attempt in range(5):
+        try:
+            return tk.Tk()
+        except tk.TclError:
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr(quack_config, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(quack, "Notebook", lambda: Notebook(tmp_path / "notebook.sqlite3"))
+    root = _tk_root()
+    root.withdraw()
+    app = quack.Quack(root)
+    yield app
+    app.close()
+
+
+def test_notebook_views(app):
+    app.notebook.save_note("Pack a charger.", "Travel")
+    app.notebook.add_items("shopping", ["milk"])
+    app.notebook.planner.add_task("book a hotel")
+    app.notebook.planner.add_reminder("call", int(time.time()) + 3600)
+    app.open_notebook()
+    window = app.notebook_window
+    for index in range(len(window.entries)):
+        window.navigation.selection_clear(0, "end")
+        window.navigation.selection_set(index)
+        window.show_selection()
+        app.root.update()
+
+
+def test_due_reminder_alert(app):
+    app.notebook.planner.add_reminder("stretch", int(time.time()) - 5)
+    app.show_due_reminders(app.notebook.planner.reminders(through=time.time()))
+    assert app.reminder_alert is not None
+    app.dismiss_reminders()
+    assert app.reminder_alert is None

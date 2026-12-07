@@ -15,6 +15,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R3 | Automated tests | Done |
 | B4 | Thinking models answer twice | Done |
 | B5 | Note cleanup rewrites dictation | Done (new item) |
+| R7 | Split quack.py | Done |
 
 ## Decisions and notes
 
@@ -36,3 +37,9 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Added `quack_note_check.py`; the model's tidied note is used only when it is faithful to the dictation.
 - Re-run on `granite3.1-moe:3b`: all rewrites are now rejected and its genuine grammar fixes are kept.
 - **Decision:** the check is strict. A good edit is sometimes refused, and the cost is only that the note keeps your exact words. A wrong note is worse than an untidy one.
+
+### R7. Split quack.py
+
+- `NotebookWindow` moved to `quack_notebook_window.py` and `ReminderAlert` to `quack_reminder_alert.py`, unchanged. `quack.py` went from 1,286 to 955 lines.
+- Added `tests/test_gui.py`, which opens every notebook view and the reminder popup against temporary data.
+- **Decision:** done before the feature work rather than last, so new notebook and reminder features go straight into the smaller files.

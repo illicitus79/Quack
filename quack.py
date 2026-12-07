@@ -25,6 +25,7 @@ from quack_theme import (
     LABEL, LIGHT_ACCENT, LIVE, MUTED, PAPER, PAUSED, REST, SLEEP, SOFT, WHITE,
 )
 from quack_wake import WakeGate
+from quack_windows import SingleInstance
 
 
 BUSY_POLL_MS = 40
@@ -33,8 +34,9 @@ MAX_REMINDER_WAIT = 60  # Also covers the PC waking from sleep or its clock chan
 
 
 class Quack:
-    def __init__(self, root):
+    def __init__(self, root, instance=None):
         self.root = root
+        self.instance = instance
         self.settings = load_settings()
         self.chat = OllamaChat(
             self.settings.chat_model, cpu_only=self.settings.qwen_cuda_voice and self.settings.cpu_chat_for_qwen_cuda,
@@ -871,8 +873,15 @@ class Quack:
             error = str(problem)
         self.events.put(("wake_feedback", (gate, message, error)))
 
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
     def poll(self):
         self.poll_timer = None
+        if self.instance is not None and self.instance.show_requested():
+            self.show_window()
         if self.recording or self.hands_free_listener is not None:
             self.draw_meter()
         while True:
@@ -972,8 +981,12 @@ def main():
         if sys.stderr is None:
             sys.stderr = fallback
 
+    instance = SingleInstance()
+    if not instance.first:
+        instance.ask_to_show()
+        return
     root = tk.Tk()
-    Quack(root)
+    Quack(root, instance)
     root.mainloop()
 
 

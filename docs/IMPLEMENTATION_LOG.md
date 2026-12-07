@@ -25,6 +25,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | B3 | Capitalize typed notes | Done |
 | P1 | Reduce idle wakeups | Done |
 | P2 | Cheaper microphone level meter | Done |
+| R4 | Only one running copy | Done |
 
 ## Decisions and notes
 
@@ -104,3 +105,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 - The level is computed with NumPy, with the same result.
 - Measured on the main PC: 25.2 to 2.3 microseconds per audio block.
+
+### R4. Only one running copy
+
+- A second launch now brings the open window to the front and exits.
+- Uses a named Windows mutex and event through `ctypes`, with no new package.

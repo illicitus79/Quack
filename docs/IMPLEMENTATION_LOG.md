@@ -13,6 +13,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | ID | Item | Status |
 | --- | --- | --- |
 | R3 | Automated tests | Done |
+| B4 | Thinking models answer twice | Done |
 
 ## Decisions and notes
 
@@ -21,3 +22,10 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Added `tests/` with pytest covering the planner, notebook commands, wake gate, reply commands, sentence splitting, expression cues and settings loading. No microphone, Ollama or models are needed.
 - Written first, against the unchanged code (32 passed), so later items are checked against existing behavior.
 - **Decision:** pytest lives in `requirements-dev.txt`, not `requirements.txt`. The small PC never needs it to run Quack. To run the tests: `.venv\Scripts\python.exe -m pip install -r requirements-dev.txt`, then `.venv\Scripts\python.exe -m pytest`.
+
+### B4. Thinking models answer twice
+
+- Chat requests now send `think: false`.
+- Measured before: `qwen3.5:4b` used all 384 tokens thinking, returned nothing, and Quack generated the reply again. After: streaming reply test went from 5.1 s to 0.5 s.
+- `hermes3:8b` and `granite3.1-moe:3b` do not think and accept the flag unchanged.
+- **Decision:** thinking is always off rather than a setting. Quack's replies are short spoken answers with a 384-token budget, which leaves no room to reason.

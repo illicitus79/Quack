@@ -302,16 +302,16 @@ class OllamaChat:
         self.history = (self.history + [user, {"role": "assistant", "content": answer}])[-8:]
         return answer
 
-    def _request_reply(self, messages, *, compact=False, stream=None, cancelled=None):
+    def _request_reply(self, messages, *, stream=None, cancelled=None):
         payload = {
             "model": self.model, "messages": messages, "stream": stream is not None,
             "keep_alive": "5m",
+            # Thinking models would spend the short reply budget on hidden reasoning. Others ignore this.
+            "think": False,
             "options": self._model_options(
                 num_ctx=2048, num_predict=CHAT_REPLY_TOKENS, repeat_last_n=192, repeat_penalty=1.1,
             ),
         }
-        if compact:
-            payload["think"] = False
         try:
             if stream is not None:
                 return self._request_stream(payload, stream, cancelled)
@@ -332,7 +332,7 @@ class OllamaChat:
         shorter_prompt = messages[0]["content"] + " Give a complete answer in at most 100 words. Keep only essential details."
         shorter_messages = [{"role": "system", "content": shorter_prompt}, *messages[1:]]
         try:
-            shorter_answer, hit_limit = self._request_reply(shorter_messages, compact=True)
+            shorter_answer, hit_limit = self._request_reply(shorter_messages)
         except RuntimeError:
             shorter_answer, hit_limit = "", False
         if shorter_answer and not hit_limit:

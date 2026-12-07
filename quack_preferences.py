@@ -47,6 +47,10 @@ CONVERSATION_OPTIONS = {
         "For “When do the bins go out?” Small models such as granite add details that are not "
         "there, so check the entries Quack shows.",
     ),
+    "remember_chat": (
+        "Remember the conversation between sessions",
+        "Saves the last few messages on this PC. New chat clears them.",
+    ),
 }
 WINDOWS_OPTIONS = {
     "keep_in_tray": (

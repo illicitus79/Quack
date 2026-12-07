@@ -8,6 +8,7 @@ import pytest
 
 import quack
 import quack_config
+import quack_history
 import quack_notebook_window
 import quack_preferences
 from quack_notebook import Notebook
@@ -28,6 +29,7 @@ def _tk_root():
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(quack_config, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(quack.quack_log, "LOG_PATH", tmp_path / "quack.log")
+    monkeypatch.setattr(quack_history, "HISTORY_PATH", tmp_path / "chat_history.json")
     monkeypatch.setattr(quack, "Notebook", lambda: Notebook(tmp_path / "notebook.sqlite3"))
     root = _tk_root()
     root.withdraw()
@@ -148,3 +150,17 @@ def test_hotkey_starts_and_sends_a_recording(app, monkeypatch):
     assert app.recording and app.click_recording
     app.hotkey_pressed()
     assert not app.recording and sent == [{"audio": "audio"}]
+
+
+def test_conversation_is_kept_only_when_asked(app):
+    app.chat.history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello."}]
+    app.keep_chat()
+    assert not quack_history.HISTORY_PATH.exists()
+    app.settings = replace(app.settings, remember_chat=True)
+    app.keep_chat()
+    app.chat.history = []
+    app.restore_chat()
+    assert app.last_reply == "Hello." and len(app.chat.history) == 2
+    assert "Restored your last conversation" in app.transcript.get("1.0", "end")
+    app.clear_chat()
+    assert not quack_history.HISTORY_PATH.exists()

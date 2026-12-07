@@ -129,7 +129,7 @@ Reminders are alerts in your PC’s local time. A repeating reminder moves to it
 
 ## Local data
 
-After setup, transcription, chat, and speech playback run locally. Audio and the current chat transcript are kept in memory. Saved notes, lists, tasks, and reminders live in `data/notebook.sqlite3` and survive **New chat** and app restarts. Git ignores the notebook, downloaded speech models, and virtual environment.
+After setup, transcription, chat, and speech playback run locally. Audio and the current chat transcript are kept in memory. If you turn on **Settings → Extras → Remember the conversation between sessions**, the last few messages are saved to `data/chat_history.json` until you select **New chat** or turn it off. Saved notes, lists, tasks, and reminders live in `data/notebook.sqlite3` and survive **New chat** and app restarts. Git ignores the notebook, downloaded speech models, and virtual environment.
 
 ## Troubleshooting
 

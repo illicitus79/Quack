@@ -38,6 +38,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | U2 | Windows notifications for reminders | Done |
 | U3 | Global push-to-talk hotkey | Done |
 | A1 | Chat model reads the notebook | Done (off by default) |
+| A2 | Keep chat history across restarts | Done (off by default) |
 
 ## Decisions and notes
 
@@ -201,3 +202,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - **Decision:** an entry is attached only if it shares at least two thirds of the question's key words.
 - **Warning from live tests:** `granite3.1-moe:3b` invented details ("next Tuesday" for an appointment that was not there; a sticker on the fridge). `hermes3:8b` was accurate. **I recommend leaving this off on the small PC.**
 - Latency on the N150 is not measured.
+
+### A2. Keep chat history across restarts
+
+- The last eight messages are saved after each reply, shown again at the next start, and removed by **New chat** or by turning the setting off.
+- **Decision:** the restored messages are shown on screen, so the model never remembers something you cannot see.

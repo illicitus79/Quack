@@ -17,6 +17,7 @@ from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
 from quack_hands_free import PAUSE_SECONDS, SAMPLE_RATE, HandsFreeListener
 import quack_log
+from quack_history import load_history, save_history
 from quack_notebook import Notebook
 from quack_notebook_window import NotebookWindow
 from quack_playback import ReplyPlayback, prefetch_sentences
@@ -82,6 +83,7 @@ class Quack:
         self.build()
         self.set_ready()
         self.check_notebook()
+        self.restore_chat()
         self.start_desktop_shell()
         if self.settings.start_with_windows:
             self.update_sign_in_entry()  # Keeps the path right if the folder was moved.
@@ -435,6 +437,7 @@ class Quack:
     def clear_chat(self):
         self.stop_hands_free_listener()
         self.chat.clear()
+        self.keep_chat()
         self.notebook.confirmation.forget()
         self.last_reply = ""
         self.finish_live_reply()
@@ -517,6 +520,26 @@ class Quack:
             self.preferences = Preferences(self)
         else:
             self.preferences.show()
+
+    def restore_chat(self):
+        if not self.settings.remember_chat:
+            return
+        self.chat.history = load_history()
+        for message in self.chat.history:
+            if message["role"] == "user":
+                self.append("YOU", message["content"])
+            else:
+                self.append("QUACK", message["content"])
+                self.last_reply = message["content"]
+        if self.chat.history:
+            self.append("NOTICE", "Restored your last conversation. Select New chat to start fresh.")
+
+    def keep_chat(self):
+        """Save the conversation if the setting asks for it, otherwise make sure none is on disk."""
+        try:
+            save_history(self.chat.history if self.settings.remember_chat else [])
+        except OSError as error:
+            quack_log.log_error("saving conversation", error)
 
     def start_desktop_shell(self):
         """Create the tray icon and hotkey that the current settings ask for."""
@@ -602,6 +625,8 @@ class Quack:
             self.start_desktop_shell()
         if settings.start_with_windows != previous.start_with_windows:
             self.update_sign_in_entry()
+        if settings.remember_chat != previous.remember_chat:
+            self.keep_chat()
         if self.wake_gate is not None and (settings.wake_phrase, settings.sleep_phrase) != (previous.wake_phrase, previous.sleep_phrase):
             self.wake_gate = WakeGate(settings.wake_phrase, settings.sleep_phrase)
 
@@ -1021,6 +1046,8 @@ class Quack:
                 self.phase = value
                 self.update_listening_display()
             elif event == "ready":
+                if self.settings.remember_chat:
+                    self.keep_chat()
                 self.set_ready(value)
             elif event == "wake_text":
                 self.handle_wake_text(*value)

@@ -25,7 +25,7 @@ from quack_wake import WakeGate
 SETUP_OPTIONS = {
     "setup_check_ollama": "Check Ollama when Settings opens",
     "setup_show_progress": "Show detailed setup progress and Retry",
-    "setup_write_log": "Write a local setup log",
+    "setup_write_log": "Write local setup and error logs",
     "setup_test_microphone": "Enable the microphone test",
     "setup_preview_voice": "Enable voice previews",
     "polish_dictated_notes": "Clean up dictated notes before saving",

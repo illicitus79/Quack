@@ -56,7 +56,7 @@ Open **Settings → Model & audio** to check Ollama, Whisper, and speech readine
 
 For Qwen 1.7B, select **Automatic** under **Voice style** to choose a delivery for each completed sentence. Quack uses local text cues from the sentence, the current turn, and the preceding reply sentence. It keeps the selected speaker and uses a neutral delivery for unclear cues. Say “Say that again, slower” to hear the previous reply at a slower pace while **Automatic** and **Speak replies** are on. Choose any other voice style for a fixed delivery. Piper and Qwen 0.6B keep their current voice behavior.
 
-**Preview voice** uses the voice settings currently shown in the form. **Apply settings** saves them for regular use. Quack shows the active setup step and model download bytes when reported. If setup fails, use **Retry**, **Open log**, or **Copy log**. Setup diagnostics are stored locally in `data/setup.log` and exclude conversation and notebook contents.
+**Preview voice** uses the voice settings currently shown in the form. **Apply settings** saves them for regular use. Quack shows the active setup step and model download bytes when reported. If setup fails, use **Retry**, **Open log**, or **Copy log**. Setup diagnostics are stored locally in `data/setup.log`, and errors during use in `data/quack.log`. Both exclude conversation and notebook contents.
 
 Use **Settings → Setup options** to turn off automatic Ollama checks, detailed progress and retry, local logging, microphone tests, or voice previews individually. These choices are saved on this PC. Quack only opens a test microphone or loads a preview voice when you start that test. Your current chat, Whisper, and speech models stay selected until you change them.
 

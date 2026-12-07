@@ -15,6 +15,7 @@ from quack_config import load_settings, save_settings
 from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
 from quack_hands_free import PAUSE_SECONDS, SAMPLE_RATE, HandsFreeListener
+import quack_log
 from quack_notebook import Notebook
 from quack_notebook_window import NotebookWindow
 from quack_playback import ReplyPlayback, prefetch_sentences
@@ -38,6 +39,7 @@ class Quack:
         self.root = root
         self.instance = instance
         self.settings = load_settings()
+        quack_log.enabled = self.settings.setup_write_log
         self.chat = OllamaChat(
             self.settings.chat_model, cpu_only=self.settings.qwen_cuda_voice and self.settings.cpu_chat_for_qwen_cuda,
         )
@@ -512,6 +514,7 @@ class Quack:
         save_settings(settings)
         self.speech.close()
         self.settings = settings
+        quack_log.enabled = settings.setup_write_log
         self.notebook.planner.default_time = settings.default_reminder_time
         self.speech = Speech(settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
         self.chat.model = settings.chat_model
@@ -556,7 +559,8 @@ class Quack:
         listener = HandsFreeListener(self.events.put)
         try:
             listener.start()
-        except Exception:
+        except Exception as error:
+            quack_log.log_error("hands-free microphone", error)
             self.hands_free_enabled = False
             self.wake_gate = None
             self.set_ready("Could not open the default microphone. Check Windows sound and microphone permissions.")
@@ -590,7 +594,8 @@ class Quack:
         self.talk.focus_set()
         try:
             self.microphone.start()
-        except Exception:
+        except Exception as error:
+            quack_log.log_error("push-to-talk microphone", error)
             self.set_ready("Could not open the default microphone. Check Windows sound and microphone permissions.")
             return "break"
         if pointer:
@@ -631,7 +636,8 @@ class Quack:
         self.release_capture()
         try:
             audio = self.microphone.finish()
-        except Exception:
+        except Exception as error:
+            quack_log.log_error("recording", error)
             self.set_ready("Could not read the microphone recording. Try again.")
             return "break"
         if audio is None:
@@ -726,6 +732,7 @@ class Quack:
                         sentences = split_sentences(answer) if self.settings.automatic_expression else (answer,)
                         self.play_reply(sentences, playback, context=text)
         except Exception as error:
+            quack_log.log_error("turn", error)
             self.events.put(("NOTICE", str(error)))
             self.events.put(("ready", "Try again or type a message."))
             return
@@ -780,6 +787,7 @@ class Quack:
                         playback.cancel_synthesis()
         except Exception as error:
             if not playback.stopped.is_set():
+                quack_log.log_error("speech playback", error)
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
 
     def synthesize_sentences(self, sentences, playback, context, slower, buffered):
@@ -829,6 +837,7 @@ class Quack:
             try:
                 listener.start()
             except Exception as error:
+                quack_log.log_error("reply commands microphone", error)
                 self.status.set(f"Voice reply controls are unavailable. {error}")
             else:
                 self.reply_listener = listener
@@ -1005,6 +1014,7 @@ def main():
         instance.ask_to_show()
         return
     root = tk.Tk()
+    quack_log.catch_unhandled(root)
     Quack(root, instance)
     root.mainloop()
 

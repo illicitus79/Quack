@@ -26,6 +26,7 @@ def _tk_root():
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(quack_config, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(quack.quack_log, "LOG_PATH", tmp_path / "quack.log")
     monkeypatch.setattr(quack, "Notebook", lambda: Notebook(tmp_path / "notebook.sqlite3"))
     root = _tk_root()
     root.withdraw()

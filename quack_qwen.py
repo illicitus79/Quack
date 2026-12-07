@@ -12,6 +12,7 @@ from quack_models import expressive_python, qwen_acceleration_ready, qwen_path
 
 PREFIX = "QUACK_TTS "
 RESPONSE_TIMEOUT = 240
+CANCELLED = object()  # The caller stopped waiting. The answer is still on its way.
 
 
 def _wait_for_response(answers, cancelled):
@@ -26,7 +27,7 @@ def _wait_for_response(answers, cancelled):
             return answers.get(timeout=min(0.1, remaining))
         except queue.Empty:
             continue
-    return None
+    return CANCELLED
 
 
 class QwenVoice:
@@ -38,6 +39,7 @@ class QwenVoice:
         if wants_acceleration and not self.accelerated and on_notice is not None:
             on_notice("Qwen CUDA acceleration is missing. Using standard speech synthesis.")
         self.process = None
+        self.unwanted = 0  # Answers to cancelled requests that have not arrived yet.
         self.closed = False
         self.last_timing = {}  # Seconds the voice process spent loading and generating.
 
@@ -53,6 +55,7 @@ class QwenVoice:
             env={**os.environ, "PYTHONIOENCODING": "utf-8", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
         )
         self.process = process
+        self.unwanted = 0
         if self.closed:
             process.terminate()
             raise RuntimeError("The voice engine has closed.")
@@ -95,12 +98,20 @@ class QwenVoice:
         try:
             process.stdin.write(json.dumps(request) + "\n")
             process.stdin.flush()
-            response = _wait_for_response(answers, cancelled)
+            # Answers come in order, so ones left over from a stopped reply arrive first.
+            for remaining in range(self.unwanted + 1, 0, -1):
+                response = _wait_for_response(answers, cancelled)
+                if response is CANCELLED or response is None:
+                    break
         except (OSError, ValueError, queue.Empty) as error:
             self._stop()
             raise RuntimeError("Qwen speech did not respond. Try Piper or a faster device.") from error
+        if response is CANCELLED:
+            # Let the voice finish that sentence. Closing it would mean loading the model again.
+            self.unwanted = remaining
+            return None
+        self.unwanted = 0
         if cancelled is not None and cancelled.is_set():
-            self._stop()
             return None
         if response is None:
             self._stop()

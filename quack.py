@@ -935,7 +935,7 @@ class Quack:
             if prepare and not self.closed.is_set():
                 self.speech.prepare_playback()
             buffered = self.settings.qwen_cuda_voice and self.settings.buffer_qwen_sentences
-            chunks = self.synthesize_sentences(sentences, playback, context, slower, buffered)
+            chunks = self.synthesize_sentences(sentences, playback, context, slower)
             with closing(prefetch_sentences(chunks) if buffered else chunks) as audio:
                 try:
                     for index, (sentence, wav) in enumerate(audio):
@@ -958,9 +958,9 @@ class Quack:
                 quack_log.log_error("speech playback", error)
                 self.events.put(("NOTICE", f"Could not play the reply. {error}"))
 
-    def synthesize_sentences(self, sentences, playback, context, slower, buffered):
+    def synthesize_sentences(self, sentences, playback, context, slower):
         previous = ""
-        cancelled = playback.synthesis_cancelled if buffered else None
+        cancelled = playback.synthesis_cancelled
         timer = playback.timer
         for index, sentence in enumerate(sentences):
             if self.closed.is_set() or not playback.wait_to_play():

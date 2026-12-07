@@ -11,7 +11,7 @@ from tkinter import messagebox
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
 from quack_chat import OllamaChat, split_sentences
 from quack_clock import clock_reply
-from quack_config import load_settings, save_settings
+from quack_config import PIPER_ENGINE, load_settings, save_settings
 from quack_context import relevant_entries
 from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
@@ -23,6 +23,7 @@ from quack_notebook_window import NotebookWindow
 from quack_playback import ReplyPlayback, prefetch_sentences
 from quack_preferences import Preferences
 from quack_reminder_alert import ReminderAlert
+import quack_timing
 from quack_theme import (
     BODY, BORDER, DECK, DECK_EDGE, DECK_MUTED, DECK_TEXT, DISPLAY, INK,
     LABEL, LIGHT_ACCENT, LIVE, MUTED, PAPER, PAUSED, REST, SLEEP, SOFT, WHITE,
@@ -779,22 +780,25 @@ class Quack:
             self.start_turn(text=text)
         return "break"
 
-    def start_turn(self, *, text=None, audio=None, wake_gate=None, dictated=False):
+    def start_turn(self, *, text=None, audio=None, wake_gate=None, dictated=False, timer=None):
         self.busy = True
         self.stop_hands_free_listener()
         playback = None
         if wake_gate is None and self.voice_ready and self.speak_enabled.get():
             echo_sample_rate = SAMPLE_RATE if self.settings.reply_echo_filter else None
             playback = ReplyPlayback(echo_sample_rate=echo_sample_rate, volume=self.settings.reply_volume)
+        timer = timer or quack_timing.ReplyTimer()
+        if playback is not None:
+            playback.timer = timer
         self.reply_playback = playback
         self.phase = ("Checking wake phrase" if wake_gate is not None and not wake_gate.awake
                       else "Transcribing" if audio is not None else "Reading message")
         self.status.set("")
         self.update_controls()
         threading.Thread(target=self.run_turn, args=(text, audio, playback, wake_gate),
-                         kwargs={"dictated": dictated}, daemon=True).start()
+                         kwargs={"dictated": dictated, "timer": timer}, daemon=True).start()
 
-    def run_turn(self, text, audio, playback, wake_gate=None, *, dictated=False):
+    def run_turn(self, text, audio, playback, wake_gate=None, *, dictated=False, timer=None):
         try:
             if audio is not None:
                 hotwords = None
@@ -804,8 +808,10 @@ class Quack:
                     elif not self.settings.strict_wake_detection:
                         hotwords = self.settings.wake_phrase
                 text = self.speech.transcribe(audio, hotwords=hotwords)
+                if timer is not None:
+                    timer.transcribed()
                 if wake_gate is not None:
-                    self.events.put(("wake_text", (wake_gate, text)))
+                    self.events.put(("wake_text", (wake_gate, text, timer)))
                     return
                 if not text:
                     self.events.put(("ready", "No speech detected. Watch the input bars while speaking and try again."))
@@ -850,7 +856,28 @@ class Quack:
             if playback is not None:
                 playback.finish()
         stopped = playback is not None and playback.stopped.is_set()
+        if playback is not None:
+            self.record_timing(playback)
         self.events.put(("ready", "Reply stopped. Ask again when you’re ready." if stopped else None))
+
+    def record_timing(self, playback):
+        timer = playback.timer
+        record = timer.record() if timer is not None else None
+        if record is None:
+            return
+        if quack_log.enabled:
+            settings = self.settings
+            quack_timing.save(record, {
+                "source": "chat" if timer.from_model else "local",
+                "model": settings.chat_model, "chat_on_cpu": self.chat.cpu_only,
+                "voice": settings.speech_engine,
+                "voice_device": "CPU" if settings.speech_engine == PIPER_ENGINE else settings.qwen_device,
+                "accelerated": settings.qwen_cuda_voice and settings.accelerated_qwen_cuda,
+                "ahead": settings.qwen_cuda_voice and settings.buffer_qwen_sentences,
+                "interrupted": playback.interrupted,
+            })
+        if self.settings.show_reply_timing:
+            self.events.put(("NOTICE", quack_timing.summary(record)))
 
     def reply_to_chat(self, text, playback):
         on_text = None
@@ -867,10 +894,20 @@ class Quack:
             kwargs={"prepare": True, "context": text}, daemon=True,
         )
         speaker.start()
+        timer = playback.timer
+
+        def sentence_written(sentence):
+            if timer is not None:
+                timer.text_ready(sentence)
+            sentences.put(sentence)
+
         try:
             answer = self.chat.reply(
-                text, on_sentence=sentences.put, on_text=on_text, cancelled=playback.stopped, entries=entries,
+                text, on_sentence=sentence_written, on_text=on_text, cancelled=playback.stopped, entries=entries,
             )
+            if timer is not None:
+                timer.from_model = True
+                timer.generation = self.chat.last_stats
             if answer is not None and not playback.stopped.is_set():
                 self.events.put(("QUACK", answer))
         finally:
@@ -901,13 +938,18 @@ class Quack:
             chunks = self.synthesize_sentences(sentences, playback, context, slower, buffered)
             with closing(prefetch_sentences(chunks) if buffered else chunks) as audio:
                 try:
-                    for sentence, wav in audio:
+                    for index, (sentence, wav) in enumerate(audio):
                         if self.closed.is_set() or not playback.wait_to_play():
                             return
                         if not playback.started.is_set():
                             playback.started.set()
                             self.events.put(("reply_started", playback))
-                        playback.play(wav, sentence)
+                        timer = playback.timer
+                        if timer is None:
+                            playback.play(wav, sentence)
+                            continue
+                        playback.play(wav, sentence, on_start=lambda number=index: timer.playing(number))
+                        timer.played(index)
                 finally:
                     if buffered:
                         playback.cancel_synthesis()
@@ -919,14 +961,19 @@ class Quack:
     def synthesize_sentences(self, sentences, playback, context, slower, buffered):
         previous = ""
         cancelled = playback.synthesis_cancelled if buffered else None
-        for sentence in sentences:
+        timer = playback.timer
+        for index, sentence in enumerate(sentences):
             if self.closed.is_set() or not playback.wait_to_play():
                 return
             if not previous:
                 self.events.put(("phase", "Preparing speech"))
+            if timer is not None:
+                timer.synthesis_started(index, sentence)
             wav = self.speech.to_wav(sentence, context=context, previous=previous, slower=slower, cancelled=cancelled)
             if wav is None or self.closed.is_set() or playback.stopped.is_set():
                 return
+            if timer is not None:
+                timer.synthesized(index, wav, self.speech.last_voice_timing)
             previous = sentence
             yield sentence, wav
 
@@ -1000,7 +1047,7 @@ class Quack:
         self.events.put(("phase", "Preparing note"))
         return self.chat.prepare_note(body, topics)
 
-    def handle_wake_text(self, gate, text):
+    def handle_wake_text(self, gate, text, timer=None):
         if gate is not self.wake_gate or not text:
             self.set_ready()
             return
@@ -1012,20 +1059,20 @@ class Quack:
             self.phase = "Waking" if gate.awake else "Going to sleep"
             self.status.set("")
             self.update_controls()
-            threading.Thread(target=self.play_wake_feedback, args=(gate, gate.awake, message), daemon=True).start()
+            threading.Thread(target=self.play_wake_feedback, args=(gate, gate.awake, message, timer), daemon=True).start()
         elif message:
-            self.start_turn(text=message, dictated=True)
+            self.start_turn(text=message, dictated=True, timer=timer)
         else:
             self.set_ready()
 
-    def play_wake_feedback(self, gate, awake, message):
+    def play_wake_feedback(self, gate, awake, message, timer=None):
         error = None
         try:
             if not self.closed.is_set():
                 play_wake_cue(awake)
         except (ImportError, OSError, RuntimeError) as problem:
             error = str(problem)
-        self.events.put(("wake_feedback", (gate, message, error)))
+        self.events.put(("wake_feedback", (gate, message, error, timer)))
 
     def show_window(self):
         self.root.deiconify()
@@ -1053,11 +1100,11 @@ class Quack:
             elif event == "wake_text":
                 self.handle_wake_text(*value)
             elif event == "wake_feedback":
-                gate, message, error = value
+                gate, message, error, timer = value
                 if error:
                     self.append("NOTICE", f"Could not play the wake-mode chime. {error}")
                 if gate is self.wake_gate and message:
-                    self.start_turn(text=message, dictated=True)
+                    self.start_turn(text=message, dictated=True, timer=timer)
                 else:
                     self.set_ready()
             elif event == "shell":
@@ -1096,7 +1143,8 @@ class Quack:
                 if listener is not self.hands_free_listener:
                     continue
                 if event == "hands_free_turn":
-                    self.start_turn(audio=result, wake_gate=self.wake_gate)
+                    timer = quack_timing.ReplyTimer(pause=PAUSE_SECONDS)
+                    self.start_turn(audio=result, wake_gate=self.wake_gate, timer=timer)
                 elif event == "hands_free_speech":
                     self.hands_free_speaking = True
                     self.update_controls()

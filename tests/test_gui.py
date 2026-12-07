@@ -30,6 +30,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(quack_config, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(quack.quack_log, "LOG_PATH", tmp_path / "quack.log")
     monkeypatch.setattr(quack_history, "HISTORY_PATH", tmp_path / "chat_history.json")
+    monkeypatch.setattr(quack.quack_timing, "TIMING_PATH", tmp_path / "reply_speed.jsonl")
     monkeypatch.setattr(quack, "Notebook", lambda: Notebook(tmp_path / "notebook.sqlite3"))
     root = _tk_root()
     root.withdraw()

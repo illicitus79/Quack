@@ -66,6 +66,16 @@ On supported NVIDIA GPUs, **Install Qwen CUDA acceleration** adds a faster runti
 
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 
+## Reply speed
+
+Quack records where the time goes in each spoken reply: your pause, transcription, the model writing each sentence, the voice synthesizing it, and any silence between sentences. Only numbers are saved, in `data/reply_speed.jsonl`. To see a report, run this in the project folder:
+
+```powershell
+.venv\Scripts\python.exe quack_timing.py
+```
+
+Turn on **Settings → Extras → Show reply timing in the conversation** to see a one-line summary after each reply. The recording follows the log switch under **Setup options**.
+
 ## Asking about your notebook
 
 By default the chat model cannot see saved data. Turn on **Settings → Extras → Let the chat model read matching notebook entries** to ask questions such as “When do the bins go out?” Quack finds entries that share most of the question’s words, shows them under **From your notebook**, and passes only those to the model. It cannot change anything. Small models can add details that are not in the entry, so check the answer against what is shown.

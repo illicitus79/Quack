@@ -61,6 +61,8 @@ class ReplyPlayback:
         self.recent_speech = deque(maxlen=8)
         self.echo_filter = PlaybackEcho(echo_sample_rate) if echo_sample_rate else None
         self.gain = volume / 100
+        self.timer = None
+        self.interrupted = False  # Paused or stopped, so its timings are not typical.
 
     @property
     def paused(self):
@@ -70,6 +72,8 @@ class ReplyPlayback:
         with self.lock:
             if self.stopped.is_set() or self.finished.is_set():
                 return False
+            if action in ("stop", "pause"):
+                self.interrupted = True
             if action == "stop":
                 self.stopped.set()
                 self.cancel_synthesis()
@@ -119,7 +123,7 @@ class ReplyPlayback:
                 return action
         return None
 
-    def play(self, wav_data, text):
+    def play(self, wav_data, text, on_start=None):
         import sounddevice as sd
 
         if not self.wait_to_play():
@@ -152,6 +156,9 @@ class ReplyPlayback:
                         if self.echo_filter is not None and channels == 1 and dtype == "int16":
                             self.echo_filter.record_output(pcm, rate)
                         output.write(pcm)
+                        if on_start is not None:
+                            on_start()
+                            on_start = None
                     if self.stopped.is_set():
                         output.abort()
             finally:

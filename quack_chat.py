@@ -73,6 +73,18 @@ def ollama_address(value=None):
     return f"{parts.scheme or 'http'}://{netloc}", local
 
 
+def _generation_stats(done):
+    """Turn the nanosecond counters of Ollama's last message into seconds and tokens per second."""
+    stats = {}
+    if done.get("eval_count") and done.get("eval_duration"):
+        stats["tokens"] = done["eval_count"]
+        stats["tokens_per_s"] = round(done["eval_count"] / (done["eval_duration"] / 1e9), 1)
+    for name, key in (("prompt_s", "prompt_eval_duration"), ("model_load_s", "load_duration")):
+        if key in done:
+            stats[name] = round(done[key] / 1e9, 2)
+    return stats
+
+
 def _trim_reply_trailer(text, keep_recap):
     start = 0
     for marker in REPLY_TRAILER.finditer(text):
@@ -140,6 +152,7 @@ class OllamaChat:
         self.model = model
         self.cpu_only = cpu_only
         self.url, self.local = ollama_address()
+        self.last_stats = {}  # Speed of the latest streamed reply, as Ollama counted it.
         self.history = []
         self.opener = build_opener(ProxyHandler({}))
         self.owned_server = None
@@ -173,6 +186,7 @@ class OllamaChat:
                 if stream.feed(part.get("message", {}).get("content", "")):
                     return stream.text.strip(), False
                 if part.get("done"):
+                    self.last_stats = _generation_stats(part)
                     return stream.text.strip(), part.get("done_reason") == "length"
         raise RuntimeError("Ollama disconnected before finishing the reply.")
 
@@ -329,6 +343,7 @@ class OllamaChat:
         if cancelled is not None and cancelled.is_set():
             return None
         self.ensure_server()
+        self.last_stats = {}
         user = {"role": "user", "content": text}
         prompt = SYSTEM_PROMPT
         if not entries and NOTEBOOK_QUESTION.search(text):

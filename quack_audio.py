@@ -161,6 +161,7 @@ class Speech:
         self.recognizer_lock = threading.Lock()
         self.voice = None
         self.qwen = None
+        self.last_voice_timing = {}
 
     def transcribe(self, audio, *, hotwords=None):
         samples = _microphone_samples(audio)
@@ -197,7 +198,9 @@ class Speech:
                 if not playback_ready(self.settings):
                     raise RuntimeError("Install the Qwen runtime and download its model from Settings first.")
                 self.qwen = QwenVoice(self.settings, self.on_notice)
-            return self.qwen.to_wav(text, context=context, previous=previous, slower=slower, cancelled=cancelled)
+            wav = self.qwen.to_wav(text, context=context, previous=previous, slower=slower, cancelled=cancelled)
+            self.last_voice_timing = self.qwen.last_timing
+            return wav
         self.prepare_playback()
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:

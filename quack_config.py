@@ -70,6 +70,7 @@ class Settings:
     push_to_talk_hotkey: str = "Ctrl+Alt+Space"
     chat_reads_notebook: bool = False
     remember_chat: bool = False
+    show_reply_timing: bool = False
 
     @property
     def qwen_cuda_voice(self):

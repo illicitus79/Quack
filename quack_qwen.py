@@ -39,6 +39,7 @@ class QwenVoice:
             on_notice("Qwen CUDA acceleration is missing. Using standard speech synthesis.")
         self.process = None
         self.closed = False
+        self.last_timing = {}  # Seconds the voice process spent loading and generating.
 
     def _start(self):
         if self.closed:
@@ -107,6 +108,7 @@ class QwenVoice:
         result = json.loads(response)
         if "error" in result:
             raise RuntimeError(result["error"])
+        self.last_timing = {"load": result.get("load", 0.0), "generate": result.get("generate", 0.0)}
         return base64.b64decode(result["wav"], validate=True)
 
     def _stop(self):
@@ -131,6 +133,8 @@ def _serve(model_path, device, backend="standard"):
     for line in sys.stdin:
         try:
             request = json.loads(line)
+            began = time.perf_counter()
+            loaded = model is not None
             if model is None:
                 import torch
 
@@ -155,12 +159,17 @@ def _serve(model_path, device, backend="standard"):
             import io
             import soundfile as sf
 
+            generating = time.perf_counter()
             wavs, rate = model.generate_custom_voice(
                 text=request["text"], language="English", speaker=request["speaker"], instruct=request["instruct"],
             )
             output = io.BytesIO()
             sf.write(output, wavs[0], rate, format="WAV", subtype="PCM_16")
-            result = {"wav": base64.b64encode(output.getvalue()).decode("ascii")}
+            result = {
+                "wav": base64.b64encode(output.getvalue()).decode("ascii"),
+                "load": 0.0 if loaded else round(generating - began, 2),
+                "generate": round(time.perf_counter() - generating, 2),
+            }
         except Exception as error:
             result = {"error": f"Qwen speech failed: {error}"}
         print(PREFIX + json.dumps(result), file=protocol, flush=True)

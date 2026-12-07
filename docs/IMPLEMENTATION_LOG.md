@@ -63,6 +63,7 @@ Upgrading a copy of the main PC's notebook (database version 0 to 2) left every 
 | A2 | Keep chat history across restarts | Done (off by default) |
 | FIX | Problems found reviewing my own changes | Fixed |
 | FIX2 | Asking to see notes in other words | Fixed |
+| T1 | Track reply speed | Done |
 
 ## Decisions and notes
 
@@ -247,3 +248,10 @@ Each was reproduced with a failing test first (`tests/test_regressions.py`, `tes
 - Reported by you: "Can you bring out all my notes?" went to the chat model, which said it had no access.
 - "Bring up/out", "pull out", "display", "let me see", "can I see", "I want to see" and "what are my notes" now work for notes, and most of them for lists and tasks.
 - **Decision:** the new wordings need "my/the" or "notes", so "give me a packing list" and "notes on photosynthesis" still go to the chat model.
+
+### T1. Track reply speed
+
+- Requested by you. Each spoken reply is timed stage by stage and sentence by sentence; `python quack_timing.py` reports it.
+- Ollama's own counters give the writing speed. The voice process reports model loading separately, so a first-use load is not mistaken for slow synthesis.
+- **Decision:** recording follows the existing log switch (numbers only, no words, negligible cost). The on-screen line is a new Extras option, off by default.
+- **Not yet measured with your voice setup:** your open Quack was holding the GPU, so the numbers will come from your own replies.

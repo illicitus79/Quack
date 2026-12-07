@@ -64,6 +64,7 @@ Upgrading a copy of the main PC's notebook (database version 0 to 2) left every 
 | FIX | Problems found reviewing my own changes | Fixed |
 | FIX2 | Asking to see notes in other words | Fixed |
 | T1 | Track reply speed | Done |
+| V1 | Compressed voice, optional | Done |
 
 ## Decisions and notes
 
@@ -255,3 +256,27 @@ Each was reproduced with a failing test first (`tests/test_regressions.py`, `tes
 - Ollama's own counters give the writing speed. The voice process reports model loading separately, so a first-use load is not mistaken for slow synthesis.
 - **Decision:** recording follows the existing log switch (numbers only, no words, negligible cost). The on-screen line is a new Extras option, off by default.
 - **Not yet measured with your voice setup:** your open Quack was holding the GPU, so the numbers will come from your own replies.
+
+### V1. Compressed voice
+
+Requested by you after listening to the trial samples. Optional and off by default. [How to turn it on](COMPRESSED_VOICE.md).
+
+- **Why:** the standard Qwen voice and `hermes3:8b` do not fit on the 8 GB GPU together, so chat ran on the CPU at about 7 tokens per second.
+- **Decision:** one switch. While the compressed voice works, chat uses the GPU. If it fails, Quack goes back to the standard voice with chat on the CPU.
+- **Decision:** models load on the wake phrase and unload on the sleep phrase.
+- **Decision:** 4-bit only. The 8-bit copy spilled out of GPU memory; one reply took over 6 minutes.
+- **Decision:** the engine and models live outside the project (`F:\QuackVoice`), because the engine is built by hand.
+- **Found while building:** loading the engine hangs on Windows while a thread waits on a standard input pipe. The voice process moves the pipe first.
+- Two related fixes, which also apply to the standard voice: stopping a reply no longer reloads the model, and long notebook answers are read a line at a time.
+
+Measured on the main PC through the app, with silent playback and no microphone:
+
+| Measure | Result |
+| --- | --- |
+| Question sent to first sound, models loaded | 1.0 s (chat), 0.3 s (notebook) |
+| Question asked while waking | 4.3 s |
+| Silence between sentences | none |
+| Stop to end of reply | 0.06 s |
+| GPU memory in use while awake | 7.8 of 8.0 GB |
+
+**Not tested by hand:** real speakers and microphone, so also spoken "stop" and the echo filter with streamed audio.

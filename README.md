@@ -64,6 +64,8 @@ For a CUDA Qwen voice, **Settings → Setup options** offers two independent per
 
 On supported NVIDIA GPUs, **Install Qwen CUDA acceleration** adds a faster runtime to Quack's existing CUDA environment. Then select **Use accelerated Qwen CUDA synthesis** and apply. Acceleration keeps the same Qwen model, speaker, and voice instructions. The first utterance also initializes the CUDA graphs. Quack retries with standard synthesis if the accelerated runtime fails.
 
+On an NVIDIA GPU, **Use the compressed 4-bit voice** runs a smaller copy of Qwen 1.7B that starts speaking sooner and leaves room for the chat model on the same GPU. It is off by default and needs a separately built engine. See [Compressed voice](docs/COMPRESSED_VOICE.md).
+
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 
 ## Reply speed

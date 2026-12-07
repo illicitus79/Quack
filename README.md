@@ -77,7 +77,8 @@ Say or type any of these in the main window.
 | List all notes by topic | “Show all my notes by topic.” |
 | Read notes in a topic | “Show my notes under Travel.” |
 | List saved topics | “Show my note topics.” |
-| Search notes | “Find my notes about the bins.” |
+| Find and read notes | “Is there any note related to point of sale?” / “What does my note about the bins say?” |
+| File a matching note under a topic | “File my note about the bins under Home.” |
 | Read a note | “Read my latest note.” |
 | Create a named list | “Create a list called weekend errands.” |
 | Rename a list | “Rename my weekend errands list to Saturday.” |
@@ -95,7 +96,9 @@ Say or type any of these in the main window.
 | Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Set a reminder at 3.45 PM on coming Tuesday about my call.” |
 | View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
-Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Use **Search notes** in the **Notes & lists** window to find notes by text or topic.
+Quack creates a topic when you name it for the first time. For a note without a specified topic, the selected local Ollama model suggests one. Older notes and notes without a suggestion appear under **Uncategorized**. Saved topics appear beneath **All notes** in the **Notes & lists** sidebar. Use **Search notes** to find notes by text or topic. In chat, Quack shows the matching saved text and reads it aloud when **Speak replies** is on.
+
+When you dictate a note, Quack uses the selected local Ollama model to tidy the grammar and punctuation before saving. If cleanup is unavailable, Quack saves the transcript. The reply shows the saved note and reads it aloud when **Speak replies** is on. To save dictated wording as transcribed, turn off **Clean up dictated notes before saving** under **Settings → Setup options**.
 
 Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, click a checkbox or select an item and choose **Check off** or **Uncheck**. Use **Manage list** to rename a list, edit the selected item, or confirm deletion. **Tasks** and **Reminders** have their own sections in the same window.
 

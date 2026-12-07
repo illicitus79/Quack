@@ -624,7 +624,7 @@ class Quack:
             self.start_turn(text=text)
         return "break"
 
-    def start_turn(self, *, text=None, audio=None, wake_gate=None):
+    def start_turn(self, *, text=None, audio=None, wake_gate=None, dictated=False):
         self.busy = True
         self.stop_hands_free_listener()
         playback = None
@@ -636,9 +636,10 @@ class Quack:
                       else "Transcribing" if audio is not None else "Reading message")
         self.status.set("")
         self.update_controls()
-        threading.Thread(target=self.run_turn, args=(text, audio, playback, wake_gate), daemon=True).start()
+        threading.Thread(target=self.run_turn, args=(text, audio, playback, wake_gate),
+                         kwargs={"dictated": dictated}, daemon=True).start()
 
-    def run_turn(self, text, audio, playback, wake_gate=None):
+    def run_turn(self, text, audio, playback, wake_gate=None, *, dictated=False):
         try:
             if audio is not None:
                 hotwords = None
@@ -666,7 +667,10 @@ class Quack:
                     self.events.put(("QUACK", answer))
                     self.play_reply((answer,), playback)
             else:
-                answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic)
+                prepare_note = None
+                if (dictated or audio is not None) and self.settings.polish_dictated_notes:
+                    prepare_note = self.prepare_dictated_note
+                answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note)
                 if answer is None:
                     self.events.put(("phase", "Thinking"))
                     self.reply_to_chat(text, playback)
@@ -811,6 +815,10 @@ class Quack:
         self.events.put(("phase", "Choosing note topic"))
         return self.chat.suggest_note_topic(body, topics)
 
+    def prepare_dictated_note(self, body, topics):
+        self.events.put(("phase", "Preparing note"))
+        return self.chat.prepare_note(body, topics)
+
     def handle_wake_text(self, gate, text):
         if gate is not self.wake_gate or not text:
             self.set_ready()
@@ -825,7 +833,7 @@ class Quack:
             self.update_controls()
             threading.Thread(target=self.play_wake_feedback, args=(gate, gate.awake, message), daemon=True).start()
         elif message:
-            self.start_turn(text=message)
+            self.start_turn(text=message, dictated=True)
         else:
             self.set_ready()
 
@@ -859,7 +867,7 @@ class Quack:
                 if error:
                     self.append("NOTICE", f"Could not play the wake-mode chime. {error}")
                 if gate is self.wake_gate and message:
-                    self.start_turn(text=message)
+                    self.start_turn(text=message, dictated=True)
                 else:
                     self.set_ready()
             elif event == "music_error":
@@ -1039,22 +1047,26 @@ class NotebookWindow:
         self.search.trace_add("write", self.show_search)
 
     def show_search(self, *_args):
-        self.navigation.selection_clear(0, "end")
-        self.navigation.selection_set(0)
-        self.navigation.see(0)
+        selected = self.navigation.curselection()
+        if not selected or self.entries[selected[0]][0] not in {"notes", "topic"}:
+            self.navigation.selection_clear(0, "end")
+            self.navigation.selection_set(0)
+            self.navigation.see(0)
         self.show_selection()
 
     def refresh(self, destination=None):
         selected = self.navigation.curselection()
         previous = destination or (self.entries[selected[0]] if selected else None)
         try:
-            self.entries = [("notes", "All notes"), ("tasks", "Tasks"), ("reminders", "Reminders")]
+            self.entries = [("notes", "All notes")]
+            self.entries.extend(("topic", name) for name in self.notebook.note_topics())
+            self.entries.extend((("tasks", "Tasks"), ("reminders", "Reminders")))
             self.entries.extend(("list", name) for name in self.notebook.lists())
         except (OSError, sqlite3.Error):
             self.show_content("Notebook unavailable", "Quack couldn’t open the local notebook.")
             return
         self.navigation.delete(0, "end")
-        self.navigation.insert("end", *(f"  {title}" if view == "list" else title for view, title in self.entries))
+        self.navigation.insert("end", *(f"  {title}" if view in {"topic", "list"} else title for view, title in self.entries))
         index = self.entries.index(previous) if previous in self.entries else 0
         self.navigation.selection_set(index)
         self.show_selection()
@@ -1070,6 +1082,11 @@ class NotebookWindow:
                 groups = self.notebook.notes_by_topic(phrase)
                 empty = "No notes match your search." if phrase else "You haven’t saved any notes yet."
                 self.show_content("Search results" if phrase else "All notes", "" if groups else empty, groups=groups)
+            elif view == "topic":
+                phrase = self.search.get().strip()
+                entries = self.notebook.notes_by_topic(phrase, topic=title).get(title, [])
+                empty = "No notes in this topic match your search." if phrase else "This topic is empty."
+                self.show_content(title, "\n\n".join(entries) if entries else empty)
             elif view == "tasks":
                 self.show_entries(view, title, self.notebook.planner.tasks(), "You have no saved tasks.")
             elif view == "reminders":

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from quack_planner import PLANNER_SCHEMA, Planner
+from quack_wake import words
 
 
 DATABASE = Path(__file__).resolve().parent / "data" / "notebook.sqlite3"
@@ -44,6 +45,8 @@ SHOW = r"(?:show(?: me)?|read(?: back| me)?|open|retrieve|list)"
 OWNER = r"(?:(?:my|the) )?"
 NOTE_SHOW = rf"(?:{SHOW}|fetch(?: me)?|get(?: me)?|pull up)"
 NOTE_REFERENCE = r"(?:(?:my|the|that|this) )?"
+NOTE_SEARCH_REFERENCE = r"(?:(?:a|any|some|my|our|the|that|this) )?(?:saved )?notes?"
+NOTE_RELATION = r"(?:about|on|for|containing|around|regarding|related to)"
 NOTE_SAVE = r"(?:take|make|write(?: down)?|save|add|create|record|store) (?:a (?:new )?|new |this )?note(?: for me)?"
 NOTE_COLLECTION = rf"(?:all (?:of )?)?{OWNER}(?:saved )?notes"
 TOPIC_PREFIX = r"(?:(?:under|in) (?:(?:the )?topic (?:called |named )?)?|to (?:the )?topic (?:called |named )?)"
@@ -54,9 +57,12 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:{TOPIC_PREFIX}|for (?:the )?topic )(.+)"),
     ("find_notes", (
-        rf"(?:{NOTE_SHOW}|find(?: me)?|search(?: for)?|look up) "
-        rf"{NOTE_REFERENCE}(?:saved )?notes? (?:about|on|for|containing|around|regarding|related to) (.+)"
+        rf"(?:{NOTE_SHOW}|find(?: me)?|search(?: for)?|look up|tell me(?: about)?|share(?: with me)?|"
+        r"is there|are there|do (?:i|we|you) have|have (?:i|we|you) saved) "
+        rf"{NOTE_SEARCH_REFERENCE} (?:that (?:is|are) )?{NOTE_RELATION} (.+)"
     )),
+    ("find_notes", rf"what (?:does|do) {NOTE_SEARCH_REFERENCE} {NOTE_RELATION} (.+?) say"),
+    ("file_note", rf"(?:file|move) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) (?:under|into) (.+)"),
     ("last_note", rf"{NOTE_SHOW} {OWNER}(?:last|latest|most recent) note"),
     ("notes", rf"(?:{NOTE_SHOW} {NOTE_COLLECTION}|what notes do i have)(?: (?:grouped )?by topics?)?"),
     ("notes_location", r"(?:tell me )?where (?:are|can i find|(?:do|did) you (?:save|store)) (?:(?:my|the|your) )?(?:saved |personal )?notes(?: (?:saved|stored))?"),
@@ -64,8 +70,8 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
         rf"(?:{NOTE_SAVE}|save(?: this(?: as a note)?)?) {TOPIC_PREFIX}({TOPIC_NAME})"
         r"(?:(?:\s*[:,]\s*|[.!?]\s+|\s+(?:that says|saying|that)\s+)([\s\S]+))?"
     )),
-    ("save_note", rf"{NOTE_SAVE}(?:(?:\s*[:,]\s*|\s+(?:(?:that says|saying|that)\s+)?)([\s\S]+))?"),
-    ("save_note", r"save (?:this as a note|this to my notes)\s*[:,]?\s*(.+)"),
+    ("save_note", rf"{NOTE_SAVE}(?:(?:\s*[:,]\s*|[.!?]\s+|\s+(?:(?:that says|saying|that)\s+)?)([\s\S]+))?"),
+    ("save_note", r"save (?:this as a note|this to my notes)(?:\s*[:,]\s*|[.!?]\s+|\s+)([\s\S]+)"),
     ("lists", rf"(?:{SHOW} (?:all )?{OWNER}(?:saved )?lists|what lists do i have)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?list (?:called|named) (.+)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?(\S.*?) list"),
@@ -87,6 +93,7 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
 ))
 HELP = 'Try “Show my notes by topic,” “Add milk to my shopping list,” or “Check off milk on my shopping list.”'
 NOTE_TOPIC_SUFFIX = re.compile(r"\s+(?:under|in) (?:the )?topic (.+)\Z", re.IGNORECASE)
+POINT_OF_SALE = re.compile(r"\b(?:points? of sales?|p o s)\b")
 NOTE_REQUEST_SUFFIX = re.compile(
     r"(?:^|(?P<sentence_end>[.!?])\s+|[,;\n]\s*)"
     r"(?:(?:can|could|would|will) you (?:please )?|please )"
@@ -99,6 +106,10 @@ NOTE_REQUEST_SUFFIX = re.compile(
 
 def _key(text):
     return " ".join(text.split()).casefold()
+
+
+def _note_search_text(text):
+    return " " + POINT_OF_SALE.sub("pos", " ".join(words(text))) + " "
 
 
 def _spoken_text(text):
@@ -140,59 +151,90 @@ class Notebook:
             db.execute("PRAGMA foreign_keys = ON")
             db.create_function("casefold", 1, str.casefold)
             db.create_function("note_body", 1, _note_body)
+            db.create_function("note_search_text", 1, _note_search_text)
             db.executescript(SCHEMA + PLANNER_SCHEMA)
             with db:
                 yield db
 
     def save_note(self, body, topic=None):
-        topic = " ".join(_name(topic or "").split())
-        topic_key = _key(topic)
         with self._connect() as db:
             note_id = db.execute("INSERT INTO notes (body) VALUES (?)", (body,)).lastrowid
-            if not topic_key or topic_key == _key(UNCATEGORIZED):
-                return None
-            db.execute("INSERT OR IGNORE INTO note_topics (name, name_key) VALUES (?, ?)", (topic, topic_key))
-            topic_id, title = db.execute(
-                "SELECT id, name FROM note_topics WHERE name_key = ?", (topic_key,),
-            ).fetchone()
-            db.execute(
-                "INSERT INTO note_topic_assignments (note_id, topic_id) VALUES (?, ?)", (note_id, topic_id),
-            )
-            return title
+            return self._set_note_topic(db, note_id, topic) if topic else None
+
+    @staticmethod
+    def _set_note_topic(db, note_id, topic):
+        topic = " ".join(_name(topic).split())
+        topic_key = _key(topic)
+        if not topic_key or topic_key == _key(UNCATEGORIZED):
+            db.execute("DELETE FROM note_topic_assignments WHERE note_id = ?", (note_id,))
+            return None
+        db.execute("INSERT OR IGNORE INTO note_topics (name, name_key) VALUES (?, ?)", (topic, topic_key))
+        topic_id, title = db.execute("SELECT id, name FROM note_topics WHERE name_key = ?", (topic_key,)).fetchone()
+        db.execute("""
+            INSERT INTO note_topic_assignments (note_id, topic_id) VALUES (?, ?)
+            ON CONFLICT(note_id) DO UPDATE SET topic_id = excluded.topic_id
+        """, (note_id, topic_id))
+        return title
 
     def notes(self, text="", limit=None):
-        return [body for _, body in self._note_rows(text, limit=limit)]
+        return [body for _, _, body in self._note_rows(text, limit=limit)]
 
     def note_topics(self):
         with self._connect() as db:
-            return [name for (name,) in db.execute("SELECT name FROM note_topics ORDER BY name_key")]
+            return [name for (name,) in db.execute("""
+                SELECT name FROM note_topics AS t
+                WHERE EXISTS (SELECT 1 FROM note_topic_assignments WHERE topic_id = t.id)
+                ORDER BY name_key
+            """)]
 
     def notes_by_topic(self, text="", *, topic=None):
         groups = {}
-        for name, body in self._note_rows(text, topic=topic):
+        for _, name, body in self._note_rows(text, topic=topic):
             groups.setdefault(name, []).append(body)
         return dict(sorted(groups.items(), key=lambda group: (group[0] == UNCATEGORIZED, _key(group[0]))))
 
     def _note_rows(self, text="", *, topic=None, limit=None):
+        with self._connect() as db:
+            return self._select_notes(db, text, topic=topic, limit=limit)
+
+    @staticmethod
+    def _select_notes(db, text, *, topic=None, limit=None, whole_phrase=False):
+        search = _note_search_text(text).strip()
         topic_key = None if topic is None else _key(topic)
         if topic_key == _key(UNCATEGORIZED):
             topic_key = ""
+        exact = whole_phrase or search == "pos"
         parameters = {
-            "text": text.casefold(), "topic": topic_key, "limit": -1 if limit is None else limit,
+            "text": f" {search} " if exact and search else search or None,
+            "literal": None if exact else text.casefold(),
+            "has_search": bool(text.strip()),
+            "topic": topic_key, "limit": -1 if limit is None else limit,
             "uncategorized": UNCATEGORIZED,
         }
+        return db.execute("""
+            SELECT n.id, coalesce(t.name, :uncategorized) AS topic_title, note_body(n.body) AS content
+            FROM notes AS n
+            LEFT JOIN note_topic_assignments AS a ON a.note_id = n.id
+            LEFT JOIN note_topics AS t ON t.id = a.topic_id
+            WHERE content <> ''
+              AND (:topic IS NULL OR coalesce(t.name_key, '') = :topic)
+              AND (NOT :has_search OR instr(note_search_text(content), :text) > 0
+                   OR instr(note_search_text(topic_title), :text) > 0
+                   OR instr(casefold(content), :literal) > 0 OR instr(casefold(topic_title), :literal) > 0)
+            ORDER BY n.id DESC LIMIT :limit
+        """, parameters).fetchall()
+
+    def file_note(self, phrase, topic):
+        if not phrase or not topic:
+            raise ValueError("Say what the note is about and which topic to file it under.")
         with self._connect() as db:
-            return db.execute("""
-                SELECT coalesce(t.name, :uncategorized), note_body(n.body) AS content
-                FROM notes AS n
-                LEFT JOIN note_topic_assignments AS a ON a.note_id = n.id
-                LEFT JOIN note_topics AS t ON t.id = a.topic_id
-                WHERE content <> ''
-                  AND (:topic IS NULL OR coalesce(t.name_key, '') = :topic)
-                  AND (instr(casefold(content), :text) > 0
-                       OR instr(coalesce(t.name_key, ''), :text) > 0)
-                ORDER BY n.id DESC LIMIT :limit
-            """, parameters).fetchall()
+            db.execute("BEGIN IMMEDIATE")
+            matches = self._select_notes(db, phrase, limit=2, whole_phrase=True)
+            if not matches:
+                raise LookupError(f"I found no notes about {phrase}.")
+            if len(matches) > 1:
+                raise ValueError(f"I found more than one note about {phrase}. Try a more specific phrase.")
+            return self._set_note_topic(db, matches[0][0], topic) or UNCATEGORIZED
 
     def lists(self):
         with self._connect() as db:
@@ -307,7 +349,7 @@ class Notebook:
             raise LookupError(f"I couldn’t find ‘{item}’ on your {title} list.")
         return title, *row
 
-    def reply(self, text, *, suggest_topic=None):
+    def reply(self, text, *, suggest_topic=None, prepare_note=None):
         original = _spoken_text(text)
         query = original.rstrip(".?!").strip().replace("’", "'")
         planned = self.planner.reply(original.rstrip(".?!").strip())
@@ -318,12 +360,12 @@ class Notebook:
             if match:
                 values = tuple(original[start:end] if start >= 0 else None for start, end in match.regs[1:])
                 try:
-                    return self._apply(action, values, original, suggest_topic)
+                    return self._apply(action, values, original, suggest_topic, prepare_note)
                 except (LookupError, ValueError) as error:
                     return str(error)
         return None
 
-    def _apply(self, action, values, original, suggest_topic):
+    def _apply(self, action, values, original, suggest_topic, prepare_note):
         if action == "help":
             return HELP
         if action == "notes_location":
@@ -339,13 +381,21 @@ class Notebook:
             content = _note_body(content)
             if _key(content.rstrip(".?!")) in {"", "that", "that says", "saying"}:
                 return "What would you like the note to say? Try ‘Save a note under Travel: Pack a charger.’"
-            if topic is None and suggest_topic is not None:
+            if prepare_note is not None:
+                content, suggested_topic = prepare_note(content, self.note_topics() if topic is None else None)
+                if topic is None:
+                    topic = suggested_topic
+            elif topic is None and suggest_topic is not None:
                 topic = suggest_topic(content, self.note_topics())
             title = self.save_note(content, topic)
-            return f"Saved your note under {title}." if title else "Saved your note."
+            confirmation = f"Saved your note under {title}." if title else "Saved your note."
+            return f"{confirmation} {content}"
         if action == "last_note":
             notes = self.notes(limit=1)
             return f"Your latest note says: {notes[0]}" if notes else "You haven’t saved any notes yet."
+        if action == "file_note":
+            title = self.file_note(*(_name(value) for value in values))
+            return f"Filed your note under {title}."
         if action == "note_topics":
             groups = self.notes_by_topic()
             return ("Here are your note topics.\n" + _numbered(groups)) if groups else "You haven’t saved any notes yet."
@@ -356,6 +406,11 @@ class Notebook:
                 topic=phrase if action == "topic_notes" else None,
             )
             if groups:
+                if action == "find_notes" and len(groups) == 1:
+                    name, notes = next(iter(groups.items()))
+                    if len(notes) == 1:
+                        scope = "" if name == UNCATEGORIZED else f" under {name}"
+                        return f"I found one saved note{scope}. {notes[0]}"
                 return "Here are your notes.\n" + "\n\n".join(f"{name}\n{_numbered(notes)}" for name, notes in groups.items())
             if action == "topic_notes":
                 return f"I found no notes under {phrase}."

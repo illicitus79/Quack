@@ -53,6 +53,7 @@ class Settings:
     setup_write_log: bool = True
     setup_test_microphone: bool = True
     setup_preview_voice: bool = True
+    polish_dictated_notes: bool = True
     live_reply_text: bool = True
     cpu_chat_for_qwen_cuda: bool = False
     buffer_qwen_sentences: bool = False

@@ -27,6 +27,7 @@ SETUP_OPTIONS = {
     "setup_write_log": "Write a local setup log",
     "setup_test_microphone": "Enable the microphone test",
     "setup_preview_voice": "Enable voice previews",
+    "polish_dictated_notes": "Clean up dictated notes before saving",
     "live_reply_text": "Show reply text sentence by sentence",
     "cpu_chat_for_qwen_cuda": "Run Ollama on CPU when using a Qwen CUDA voice",
     "buffer_qwen_sentences": "Prepare one Qwen CUDA sentence ahead during playback",

@@ -20,6 +20,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | P3 | Prepare the database once | Done |
 | R1 | Install new dependencies on update | Done |
 | R5 | Launcher checks the selected models | Done |
+| R6 | Isolate the virtual environment | Done |
 
 ## Decisions and notes
 
@@ -71,3 +72,9 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 - The launcher now checks the models saved in Settings.
 - **Decision (differs slightly from the plan):** it is satisfied if either the selected models or the defaults are ready. Setup only downloads the defaults, so rerunning it for a missing Qwen model would not help.
+
+### R6. Isolate the virtual environment
+
+- New environments no longer use `--system-site-packages`.
+- Existing environments are left as they are. The main PC's `.venv` is already isolated (it is Python 3.13, not 3.12). To rebuild the small PC's, delete `.venv` and run `Start Quack.cmd` while online. This is optional.
+- **Added:** setup falls back to `python` when the `py` launcher is missing, as it is on the main PC.

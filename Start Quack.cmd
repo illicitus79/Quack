@@ -13,7 +13,7 @@ if errorlevel 1 (
 )
 
 :check_speech
-".venv\Scripts\python.exe" -c "from quack_audio import audio_is_ready; raise SystemExit(not audio_is_ready())"
+".venv\Scripts\python.exe" quack_launch.py speech
 if not errorlevel 1 goto launch
 
 :setup_voice

@@ -11,3 +11,15 @@ def test_requirements_stamp(tmp_path):
     assert requirements_installed(stamp, requirements)
     requirements.write_bytes(b"sounddevice\npiper-tts==1.9.0\n")
     assert not requirements_installed(stamp, requirements)
+
+
+def test_selected_models_are_enough(monkeypatch):
+    import quack_audio
+    from quack_launch import speech_ready
+
+    monkeypatch.setattr(quack_audio, "audio_is_ready", lambda: False)
+    monkeypatch.setattr(quack_audio, "transcription_ready", lambda settings: True)
+    monkeypatch.setattr(quack_audio, "playback_ready", lambda settings: True)
+    assert speech_ready()
+    monkeypatch.setattr(quack_audio, "playback_ready", lambda settings: False)
+    assert not speech_ready()

@@ -19,6 +19,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R2 | Database schema versioning | Done |
 | P3 | Prepare the database once | Done |
 | R1 | Install new dependencies on update | Done |
+| R5 | Launcher checks the selected models | Done |
 
 ## Decisions and notes
 
@@ -65,3 +66,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Without internet, packages already satisfied still pass. If an install fails, Quack opens anyway and retries next start.
 - The first start after this update runs one quick `pip install` on each PC.
 - Also: the launcher now calls `Setup Quack.cmd` by full path, which failed in shells that do not search the current folder.
+
+### R5. Launcher checks the selected models
+
+- The launcher now checks the models saved in Settings.
+- **Decision (differs slightly from the plan):** it is satisfied if either the selected models or the defaults are ready. Setup only downloads the defaults, so rerunning it for a missing Qwen model would not help.

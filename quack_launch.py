@@ -24,7 +24,18 @@ def record_requirements(stamp=STAMP, requirements=REQUIREMENTS):
     stamp.write_text(fingerprint(requirements), encoding="ascii")
 
 
+def speech_ready():
+    """Setup only downloads the default models, so either they or the selected ones will do."""
+    from quack_audio import audio_is_ready, playback_ready, transcription_ready
+    from quack_config import load_settings
+
+    settings = load_settings()
+    return (transcription_ready(settings) and playback_ready(settings)) or audio_is_ready()
+
+
 def main(command):
+    if command == "speech":
+        return 0 if speech_ready() else 1
     if command == "requirements":
         return 0 if requirements_installed() else 1
     if command == "record":

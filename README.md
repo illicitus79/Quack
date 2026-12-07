@@ -66,6 +66,10 @@ On supported NVIDIA GPUs, **Install Qwen CUDA acceleration** adds a faster runti
 
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 
+## Asking about your notebook
+
+By default the chat model cannot see saved data. Turn on **Settings → Extras → Let the chat model read matching notebook entries** to ask questions such as “When do the bins go out?” Quack finds entries that share most of the question’s words, shows them under **From your notebook**, and passes only those to the model. It cannot change anything. Small models can add details that are not in the entry, so check the answer against what is shown.
+
 ## Tray, notifications and hotkey
 
 These are off by default. Turn them on under **Settings → Extras**.

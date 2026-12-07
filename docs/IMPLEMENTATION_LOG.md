@@ -37,6 +37,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | U1 | Keep running in the tray | Done |
 | U2 | Windows notifications for reminders | Done |
 | U3 | Global push-to-talk hotkey | Done |
+| A1 | Chat model reads the notebook | Done (off by default) |
 
 ## Decisions and notes
 
@@ -192,3 +193,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Hotkeys without Ctrl, Alt or Win are refused, except F-keys.
 - U1 to U3 are one commit because they share one thread and the same settings code.
 - **Not tested by hand:** tray menu clicks, a real sign-in, and a real hotkey recording. The events behind them are tested.
+
+### A1. Chat model reads the notebook
+
+- Optional. Matching entries are found locally, shown on screen, and passed to the model with that question only.
+- **Decision:** context lookup, not Ollama tool calls. All your models list tool support, but a 3B model that picks the wrong tool could change data, and a second model call per turn is slow on the N150. Everything stays read-only.
+- **Decision:** an entry is attached only if it shares at least two thirds of the question's key words.
+- **Warning from live tests:** `granite3.1-moe:3b` invented details ("next Tuesday" for an appointment that was not there; a sticker on the fridge). `hermes3:8b` was accurate. **I recommend leaving this off on the small PC.**
+- Latency on the N150 is not measured.

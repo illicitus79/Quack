@@ -66,3 +66,12 @@ def test_remote_server_is_not_started_locally(monkeypatch):
     with pytest.raises(RuntimeError, match="192.168.1.20"):
         chat.ensure_server()
     assert chat.owned_server is None
+
+
+def test_notebook_entries_go_with_that_turn_only():
+    chat = FakeChat(answer("Tuesday."))
+    chat.reply("When do my bin notes say?", entries=["Note: Bins go out Tuesday."])
+    system, sent = chat.payloads[0]["messages"]
+    assert "could not check" not in system["content"]
+    assert "- Note: Bins go out Tuesday." in sent["content"] and sent["content"].endswith("When do my bin notes say?")
+    assert chat.history[0]["content"] == "When do my bin notes say?"

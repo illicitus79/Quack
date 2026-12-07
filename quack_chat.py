@@ -325,17 +325,24 @@ class OllamaChat:
         topic = " ".join(topic.split()) if isinstance(topic, str) else ""
         return body, topic if 0 < len(topic) <= 60 else None
 
-    def reply(self, text, *, on_sentence=None, on_text=None, cancelled=None):
+    def reply(self, text, *, on_sentence=None, on_text=None, cancelled=None, entries=()):
         if cancelled is not None and cancelled.is_set():
             return None
         self.ensure_server()
         user = {"role": "user", "content": text}
-        prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
+        prompt = SYSTEM_PROMPT
+        if not entries and NOTEBOOK_QUESTION.search(text):
+            prompt += NOTEBOOK_HELP
         # Facts for this turn go on the last message: the cached start of the conversation stays valid,
         # and small models would otherwise bring up the date in unrelated replies.
-        sent = user
+        content = text
         if DATE_QUESTION.search(text):
-            sent = {"role": "user", "content": f"Today is {spoken_date(datetime.now())}. {text}"}
+            content = f"Today is {spoken_date(datetime.now())}. {content}"
+        if entries:
+            found = "\n".join(f"- {entry}" for entry in entries)
+            content = (f"Entries from my notebook:\n{found}\nUse them only if they answer this. "
+                       f"If they do not, say you could not find it.\n\n{content}")
+        sent = user if content == text else {"role": "user", "content": content}
         messages = [{"role": "system", "content": prompt}, *self.history, sent]
         stream = None
         if on_sentence is not None or on_text is not None:

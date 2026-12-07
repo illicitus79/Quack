@@ -68,6 +68,7 @@ class Settings:
     windows_notifications: bool = False
     push_to_talk_hotkey_enabled: bool = False
     push_to_talk_hotkey: str = "Ctrl+Alt+Space"
+    chat_reads_notebook: bool = False
 
     @property
     def qwen_cuda_voice(self):

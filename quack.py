@@ -12,6 +12,7 @@ from quack_audio import Microphone, Speech, playback_ready, transcription_ready
 from quack_chat import OllamaChat, split_sentences
 from quack_clock import clock_reply
 from quack_config import load_settings, save_settings
+from quack_context import relevant_entries
 from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
 from quack_hands_free import PAUSE_SECONDS, SAMPLE_RATE, HandsFreeListener
@@ -829,8 +830,9 @@ class Quack:
         on_text = None
         if self.settings.live_reply_text:
             on_text = lambda reply: self.events.put(("reply_text", reply))
+        entries = self.notebook_entries(text)
         if playback is None:
-            self.events.put(("QUACK", self.chat.reply(text, on_text=on_text)))
+            self.events.put(("QUACK", self.chat.reply(text, on_text=on_text, entries=entries)))
             return
         sentences = queue.Queue()
         history = self.chat.history[:]
@@ -840,7 +842,9 @@ class Quack:
         )
         speaker.start()
         try:
-            answer = self.chat.reply(text, on_sentence=sentences.put, on_text=on_text, cancelled=playback.stopped)
+            answer = self.chat.reply(
+                text, on_sentence=sentences.put, on_text=on_text, cancelled=playback.stopped, entries=entries,
+            )
             if answer is not None and not playback.stopped.is_set():
                 self.events.put(("QUACK", answer))
         finally:
@@ -849,6 +853,19 @@ class Quack:
             playback.finish()
             if playback.stopped.is_set():
                 self.chat.history = history
+
+    def notebook_entries(self, question):
+        if not self.settings.chat_reads_notebook:
+            return []
+        try:
+            entries = relevant_entries(self.notebook, question)
+        except (OSError, sqlite3.Error) as error:
+            quack_log.log_error("notebook lookup", error)
+            return []
+        if entries:
+            # Shown so an answer can be checked against what was actually saved.
+            self.events.put(("NOTICE", "From your notebook:\n" + "\n".join(entries)))
+        return entries
 
     def play_reply(self, sentences, playback, *, prepare=False, context="", slower=False):
         try:

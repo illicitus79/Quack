@@ -42,6 +42,11 @@ CONVERSATION_OPTIONS = {
         "Split spoken list items with the chat model",
         "For “milk eggs and bread” said without commas. Adds one short model call to that turn.",
     ),
+    "chat_reads_notebook": (
+        "Let the chat model read matching notebook entries",
+        "For “When do the bins go out?” Small models such as granite add details that are not "
+        "there, so check the entries Quack shows.",
+    ),
 }
 WINDOWS_OPTIONS = {
     "keep_in_tray": (

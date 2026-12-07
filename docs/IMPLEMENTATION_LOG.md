@@ -27,6 +27,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | P2 | Cheaper microphone level meter | Done |
 | R4 | Only one running copy | Done |
 | A3 | Respect OLLAMA_HOST | Done |
+| N1 | Delete and edit notes and tasks | Done |
 
 ## Decisions and notes
 
@@ -116,3 +117,11 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 - Quack uses `OLLAMA_HOST` when set and `127.0.0.1:11434` otherwise. A `0.0.0.0` listen address is treated as this PC.
 - A server on another machine is never started locally. Pointing the small PC at the main PC's Ollama is now possible, but your messages then travel over your network.
+
+### N1. Delete and edit notes and tasks
+
+- Voice and typed commands: delete a note (by phrase or latest), change a note, delete a task, delete a reminder.
+- Notes & lists window: click a note to edit or delete it; Tasks now has a Delete button.
+- **Decision:** a spoken "yes" confirms, instead of undo or a trash can. Whisper can mishear, so Quack reads the note back first. This also avoids a schema change that an older Quack would misread (it would show "deleted" notes again).
+- **Decision:** cancelling a reminder needs no confirmation, as before.
+- **Seen, not changed (existing behavior):** "Add note paper to my shopping list" saves a note, and "Add task manager to my apps list" adds a task. Add such items in the window.

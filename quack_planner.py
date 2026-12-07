@@ -232,6 +232,15 @@ class Planner:
             db.execute("UPDATE tasks SET completed = ? WHERE id = ?", (completed, number))
             return number, body
 
+    def find_task(self, reference):
+        with self.connect() as db:
+            return self._matching_entry(db, reference, reminder=False)
+
+    def delete_task(self, number):
+        with self.connect() as db:
+            if not db.execute("DELETE FROM tasks WHERE id = ?", (number,)).rowcount:
+                raise LookupError("That task no longer exists.")
+
     def reminders(self, *, through=None):
         with self.connect() as db:
             rows = db.execute("""

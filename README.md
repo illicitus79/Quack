@@ -80,6 +80,8 @@ Say or type any of these in the main window.
 | Find and read notes | “Is there any note related to point of sale?” / “What does my note about the bins say?” |
 | File a matching note under a topic | “File my note about the bins under Home.” |
 | Read a note | “Read my latest note.” |
+| Change a note | “Change my note about the bins to say the bins go out on Monday.” then “Yes.” |
+| Delete a note | “Delete my note about the bins.” / “Delete my latest note.” then “Yes.” |
 | Create a named list | “Create a list called weekend errands.” |
 | Rename a list | “Rename my weekend errands list to Saturday.” |
 | Add a list item | “Add stamps to my weekend errands list.” |
@@ -93,6 +95,7 @@ Say or type any of these in the main window.
 | Add a task with a deadline | “Add a task to send the form due Friday at 5 PM.” |
 | Show tasks | “Show my tasks.” / “Show open tasks.” |
 | Complete or reopen a task | “Mark task 2 done.” / “Reopen task 2.” |
+| Delete a task | “Delete task 2.” then “Yes.” |
 | Set a reminder | “Remind me in 20 minutes to check the laundry.” / “Set a reminder at 3.45 PM on coming Tuesday about my call.” |
 | View or cancel a reminder | “Show my reminders.” / “Cancel reminder 1.” |
 
@@ -100,7 +103,7 @@ Quack creates a topic when you name it for the first time. For a note without a 
 
 When you dictate a note, Quack uses the selected local Ollama model to tidy the grammar and punctuation before saving. If cleanup is unavailable, Quack saves the transcript. The reply shows the saved note and reads it aloud when **Speak replies** is on. To save dictated wording as transcribed, turn off **Clean up dictated notes before saving** under **Settings → Setup options**.
 
-Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, click a checkbox or select an item and choose **Check off** or **Uncheck**. Use **Manage list** to rename a list, edit the selected item, or confirm deletion. **Tasks** and **Reminders** have their own sections in the same window.
+Adding an item creates the named list if it does not exist. In typed commands, commas separate multiple items. In **Notes & lists**, click a checkbox or select an item and choose **Check off** or **Uncheck**. Use **Manage list** to rename a list, edit the selected item, or confirm deletion. **Tasks** and **Reminders** have their own sections in the same window. Click a note to **Edit** or **Delete** it. Before Quack changes or deletes anything on request, it reads it back and waits for “yes”; any other reply keeps it.
 
 Reminders are one-time alerts in your PC’s local time. Quack displays them in a desktop popup while it is running, including when minimized. A reminder that becomes due while Quack is closed appears the next time you open it. Task deadlines help organize tasks. Set a reminder separately when you want a popup.
 

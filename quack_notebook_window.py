@@ -2,6 +2,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import font, messagebox, simpledialog
 
+from quack_notebook import UNCATEGORIZED
 from quack_planner import format_when, parse_when
 from quack_theme import BODY, BORDER, INK, MUTED, PAPER, SOFT, WHITE
 
@@ -13,6 +14,8 @@ class NotebookWindow:
         self.items = []
         self.view_kind = "notes"
         self.list_title = ""
+        self.note_bodies = {}
+        self.selected_note = None
         self.window = tk.Toplevel(owner.root, bg=PAPER, padx=18, pady=16)
         self.window.title("Quack · Notes & lists")
         self.window.geometry("620x450")
@@ -70,6 +73,12 @@ class NotebookWindow:
         )
         self.body.pack(side="left", fill="both", expand=True)
         self.body.tag_configure("topic", font=("Bahnschrift", 12, "bold"))
+        self.body.tag_configure("selected", background=SOFT)
+        self.note_actions = tk.Frame(reader, bg=WHITE)
+        self.edit_note_button = tk.Button(self.note_actions, text="Edit note", command=self.edit_note, font=BODY, bg=SOFT, fg=INK)
+        self.edit_note_button.pack(side="left", padx=(0, 5))
+        self.delete_note_button = tk.Button(self.note_actions, text="Delete note", command=self.delete_note, font=BODY, bg=WHITE, fg=INK)
+        self.delete_note_button.pack(side="left")
         self.checklist = tk.Listbox(
             reader, bg=WHITE, fg=INK, font=BODY, selectbackground=INK, selectforeground=WHITE,
             relief="flat", borderwidth=0, highlightthickness=0, exportselection=False,
@@ -122,14 +131,14 @@ class NotebookWindow:
         try:
             if view == "notes":
                 phrase = self.search.get().strip()
-                groups = self.notebook.notes_by_topic(phrase)
+                entries = self.notebook.note_entries(phrase)
                 empty = "No notes match your search." if phrase else "You haven’t saved any notes yet."
-                self.show_content("Search results" if phrase else "All notes", "" if groups else empty, groups=groups)
+                self.show_notes("Search results" if phrase else "All notes", entries, empty, grouped=True)
             elif view == "topic":
                 phrase = self.search.get().strip()
-                entries = self.notebook.notes_by_topic(phrase, topic=title).get(title, [])
+                entries = self.notebook.note_entries(phrase, topic=title)
                 empty = "No notes in this topic match your search." if phrase else "This topic is empty."
-                self.show_content(title, "\n\n".join(entries) if entries else empty)
+                self.show_notes(title, entries, empty)
             elif view == "tasks":
                 self.show_entries(view, title, self.notebook.planner.tasks(), "You have no saved tasks.")
             elif view == "reminders":
@@ -141,7 +150,81 @@ class NotebookWindow:
         except (OSError, sqlite3.Error):
             self.show_content("Notebook unavailable", "Quack couldn’t read the local notebook.")
 
-    def show_content(self, title, text, *, groups=None):
+    def show_notes(self, title, entries, empty, *, grouped=False):
+        keep = self.selected_note
+        self.show_content(title, "" if entries else empty)
+        if not entries:
+            return
+        self.note_actions.pack(side="bottom", anchor="w", before=self.reader_scroll, padx=10, pady=8)
+        groups = {}
+        for note_id, topic, body in entries:
+            groups.setdefault(topic if grouped else "", []).append((note_id, body))
+        self.body.configure(state="normal")
+        for topic in sorted(groups, key=lambda name: (name == UNCATEGORIZED, name.casefold())):
+            if topic:
+                self.body.insert("end", topic + "\n", "topic")
+            for note_id, body in groups[topic]:
+                tag = f"note-{note_id}"
+                self.note_bodies[note_id] = body
+                self.body.insert("end", body, tag)
+                self.body.insert("end", "\n\n")
+                self.body.tag_bind(tag, "<Button-1>", lambda _event, number=note_id: self.select_note(number))
+        self.body.configure(state="disabled")
+        self.select_note(keep if keep in self.note_bodies else None)
+
+    def select_note(self, note_id):
+        self.body.tag_remove("selected", "1.0", "end")
+        self.selected_note = note_id
+        if note_id is not None:
+            ranges = self.body.tag_ranges(f"note-{note_id}")
+            self.body.tag_add("selected", ranges[0], ranges[1])
+        state = "normal" if note_id is not None else "disabled"
+        self.edit_note_button.configure(state=state)
+        self.delete_note_button.configure(state=state)
+
+    def edit_note(self):
+        note_id = self.selected_note
+        if note_id is None:
+            return
+        body = self.ask_note(self.note_bodies[note_id])
+        if body is not None:
+            self.change(lambda: self.notebook.update_note(note_id, body))
+
+    def delete_note(self):
+        note_id = self.selected_note
+        if note_id is not None and messagebox.askyesno(
+                "Delete note", f"Delete this note?\n\n{self.note_bodies[note_id]}", parent=self.window):
+            self.change(lambda: self.notebook.delete_note(note_id))
+
+    def ask_note(self, value):
+        """Edit a note in a box large enough to show all of it. Return None if canceled."""
+        dialog = tk.Toplevel(self.window, bg=PAPER, padx=12, pady=12)
+        dialog.title("Edit note")
+        dialog.geometry("460x240")
+        dialog.transient(self.window)
+        result = []
+
+        def save():
+            result.append(text.get("1.0", "end-1c"))
+            dialog.destroy()
+
+        buttons = tk.Frame(dialog, bg=PAPER)
+        buttons.pack(side="bottom", anchor="e", pady=(8, 0))
+        tk.Button(buttons, text="Cancel", command=dialog.destroy, font=BODY, bg=WHITE, fg=INK).pack(side="left", padx=(0, 6))
+        tk.Button(buttons, text="Save", command=save, font=BODY, bg=INK, fg=WHITE).pack(side="left")
+        text = tk.Text(dialog, wrap="word", font=BODY, bg=WHITE, fg=INK, undo=True)
+        text.pack(fill="both", expand=True)
+        text.insert("1.0", value)
+        text.focus_set()
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        self.window.wait_window(dialog)
+        return result[0] if result else None
+
+    def show_content(self, title, text):
+        self.note_actions.pack_forget()
+        self.note_bodies = {}
+        self.selected_note = None
         self.checklist.pack_forget()
         self.checklist.selection_clear(0, "end")
         self.checklist_scroll.pack_forget()
@@ -156,9 +239,6 @@ class NotebookWindow:
         self.body.configure(state="normal")
         self.body.delete("1.0", "end")
         self.body.insert("end", text)
-        for topic, notes in (groups or {}).items():
-            self.body.insert("end", topic + "\n", "topic")
-            self.body.insert("end", "\n\n".join(notes) + "\n\n")
         self.body.configure(state="disabled")
 
     def show_entries(self, view, title, items, empty):
@@ -173,9 +253,8 @@ class NotebookWindow:
         self.remove_button.pack_forget()
         if view != "reminders":
             self.check_button.pack(side="left", padx=(0, 5))
-        if view != "tasks":
-            self.remove_button.configure(text="Cancel reminder" if view == "reminders" else "Remove")
-            self.remove_button.pack(side="left")
+        self.remove_button.configure(text={"list": "Remove", "tasks": "Delete", "reminders": "Cancel reminder"}[view])
+        self.remove_button.pack(side="left")
         if view == "list":
             self.manage_button.pack(side="right")
         if items:
@@ -307,5 +386,8 @@ class NotebookWindow:
             return
         if self.view_kind == "reminders":
             self.change(lambda: self.notebook.planner.cancel_reminder(item.id))
+        elif self.view_kind == "tasks":
+            if messagebox.askyesno("Delete task", f"Delete ‘{item.body}’?", parent=self.window):
+                self.change(lambda: self.notebook.planner.delete_task(item.id))
         elif self.view_kind == "list" and messagebox.askyesno("Remove item", f"Remove ‘{item.body}’ from your list?", parent=self.window):
             self.change(lambda: self.notebook.remove_list_item(self.list_title, item.body))

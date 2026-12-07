@@ -6,6 +6,7 @@ import pytest
 
 import quack
 import quack_config
+import quack_notebook_window
 from quack_notebook import Notebook
 
 
@@ -61,3 +62,25 @@ def test_reminder_watcher_wakes_for_a_new_reminder(app):
         app.root.update()
         time.sleep(0.05)
     assert app.reminder_alert is not None
+
+
+def test_edit_and_delete_from_the_window(app, monkeypatch):
+    app.notebook.save_note("Pack a charger.", "Travel")
+    app.notebook.save_note("Bins go out.")
+    app.notebook.planner.add_task("book a hotel")
+    app.open_notebook()
+    window = app.notebook_window
+    note_id = app.notebook.note_entries("charger")[0][0]
+    window.select_note(note_id)
+    monkeypatch.setattr(window, "ask_note", lambda value: value.replace("charger", "cable"))
+    window.edit_note()
+    assert app.notebook.notes("cable") == ["Pack a cable."]
+    assert window.selected_note == note_id  # Editing keeps the note selected.
+    monkeypatch.setattr(quack_notebook_window.messagebox, "askyesno", lambda *args, **kwargs: True)
+    window.delete_note()
+    assert app.notebook.notes() == ["Bins go out."]
+
+    window.refresh(("tasks", "Tasks"))
+    window.checklist.selection_set(0)
+    window.remove_entry()
+    assert app.notebook.planner.tasks() == []

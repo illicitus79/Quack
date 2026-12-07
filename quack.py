@@ -425,6 +425,7 @@ class Quack:
     def clear_chat(self):
         self.stop_hands_free_listener()
         self.chat.clear()
+        self.notebook.confirmation.forget()
         self.last_reply = ""
         self.finish_live_reply()
         self.show_empty()
@@ -695,9 +696,11 @@ class Quack:
                 prepare_note = None
                 if (dictated or audio is not None) and self.settings.polish_dictated_notes:
                     prepare_note = self.prepare_dictated_note
-                answer = clock_reply(text) or self.notebook.reply(
-                    text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note,
-                )
+                answer = clock_reply(text)
+                if answer is not None:
+                    self.notebook.confirmation.forget()
+                else:
+                    answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note)
                 if answer is None:
                     self.events.put(("phase", "Thinking"))
                     self.reply_to_chat(text, playback)

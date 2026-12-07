@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from quack_confirm import Confirmation
 from quack_database import prepare_database
 from quack_planner import PLANNER_SCHEMA, Planner
 from quack_wake import words
@@ -54,7 +55,13 @@ NOTE_COLLECTION = rf"(?:all (?:of )?)?{OWNER}(?:saved )?notes"
 TOPIC_PREFIX = r"(?:(?:under|in) (?:(?:the )?topic (?:called |named )?)?|to (?:the )?topic (?:called |named )?)"
 TOPIC_NAME = r'(?:"[^"]+"|“[^”]+”|.+?)'
 LIST_REFERENCE = rf"{OWNER}(?:list (?:called|named) )?(.+?)(?: list)?"
+DELETE = r"(?:delete|remove|erase)"
 COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, pattern in (
+    ("delete_last_note", rf"{DELETE} {OWNER}(?:last|latest|most recent) note"),
+    ("delete_note", rf"{DELETE} {NOTE_SEARCH_REFERENCE} {NOTE_RELATION} (.+)"),
+    ("edit_note", rf"(?:edit|change|update) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) to(?: say)?(?:\s*[:,]\s*|\s+)([\s\S]+)"),
+    ("delete_task", rf"{DELETE} {OWNER}task (?!.*\blist\b)(.+)"),
+    ("delete_reminder", rf"{DELETE} {OWNER}reminder (?!.*\blist\b)(.+)"),
     ("note_topics", rf"(?:{NOTE_SHOW} {OWNER}note topics|what note topics do i have)"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
     ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:{TOPIC_PREFIX}|for (?:the )?topic )(.+)"),
@@ -154,6 +161,7 @@ class Notebook:
         self.path = Path(path)
         self.planner = Planner(self._connect)
         self.newer_schema = False
+        self.confirmation = Confirmation()
         self._prepared = False
         self._prepare_lock = threading.Lock()
 
@@ -193,6 +201,43 @@ class Notebook:
             ON CONFLICT(note_id) DO UPDATE SET topic_id = excluded.topic_id
         """, (note_id, topic_id))
         return title
+
+    def note_entries(self, text="", *, topic=None):
+        """Return (id, topic, body) for each matching note, newest first."""
+        return self._note_rows(text, topic=topic)
+
+    def update_note(self, note_id, body):
+        body = body.strip()
+        if not body:
+            raise ValueError("A note needs some text. Delete it instead.")
+        with self._connect() as db:
+            if not db.execute("UPDATE notes SET body = ? WHERE id = ?", (body, note_id)).rowcount:
+                raise LookupError("That note no longer exists.")
+
+    def delete_note(self, note_id):
+        with self._connect() as db:
+            if not db.execute("DELETE FROM notes WHERE id = ?", (note_id,)).rowcount:
+                raise LookupError("That note no longer exists.")
+
+    def _one_note(self, phrase):
+        with self._connect() as db:
+            matches = self._select_notes(db, phrase, limit=2, whole_phrase=True)
+        if not matches:
+            raise LookupError(f"I found no notes about {phrase}.")
+        if len(matches) > 1:
+            raise ValueError(f"I found more than one note about {phrase}. Try a more specific phrase.")
+        note_id, _, body = matches[0]
+        return note_id, body
+
+    def _confirm(self, question, change, done):
+        def apply():
+            try:
+                change()
+            except (LookupError, ValueError) as error:
+                return str(error)
+            return done
+
+        return self.confirmation.ask(question, apply)
 
     def notes(self, text="", limit=None):
         return [body for _, _, body in self._note_rows(text, limit=limit)]
@@ -368,6 +413,9 @@ class Notebook:
         return title, *row
 
     def reply(self, text, *, suggest_topic=None, prepare_note=None):
+        answered = self.confirmation.answer(text)
+        if answered is not None:
+            return answered
         original = _spoken_text(text)
         query = original.rstrip(".?!").strip().replace("’", "'")
         planned = self.planner.reply(original.rstrip(".?!").strip())
@@ -386,6 +434,28 @@ class Notebook:
     def _apply(self, action, values, original, suggest_topic, prepare_note):
         if action == "help":
             return HELP
+        if action in ("delete_note", "delete_last_note"):
+            if action == "delete_note":
+                note_id, body = self._one_note(_name(values[0]))
+            else:
+                latest = self._note_rows(limit=1)
+                if not latest:
+                    return "You haven’t saved any notes yet."
+                note_id, _, body = latest[0]
+            return self._confirm(f"Delete this note? {body}\nSay yes to delete it.",
+                                 lambda: self.delete_note(note_id), "Deleted the note.")
+        if action == "edit_note":
+            note_id, body = self._one_note(_name(values[0]))
+            new_body = _capitalized(_name(values[1] + original[len(original.rstrip(".?!")):]))
+            return self._confirm(f"Change this note? {body}\nIt will say: {new_body}\nSay yes to save it.",
+                                 lambda: self.update_note(note_id, new_body), "Updated the note.")
+        if action == "delete_task":
+            number, body = self.planner.find_task(values[0])
+            return self._confirm(f"Delete task {number}, {body}? Say yes to delete it.",
+                                 lambda: self.planner.delete_task(number), f"Deleted task {number}.")
+        if action == "delete_reminder":
+            number, body = self.planner.cancel_reminder(values[0])
+            return f"Cancelled reminder {number}. {body}."
         if action == "notes_location":
             return "Open Notes & lists to see your saved notes. You can also say ‘Show my notes.’"
         if action in ("save_note", "save_topic_note"):

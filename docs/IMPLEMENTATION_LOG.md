@@ -34,6 +34,9 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | N5 | Clear checked items | Done |
 | N3 | Repeating reminders and snooze | Done |
 | R8 | Runtime error log | Done |
+| U1 | Keep running in the tray | Done |
+| U2 | Windows notifications for reminders | Done |
+| U3 | Global push-to-talk hotkey | Done |
 
 ## Decisions and notes
 
@@ -171,3 +174,21 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - Errors are written to `data/quack.log` (256 KB, one backup), including ones that were silent before because the app has no console.
 - **Decision:** the error message is logged only for system errors (Ollama, files, database). Other errors log their type and code location, because their message could quote your text.
 - Controlled by the existing log switch under **Settings → Setup options**.
+
+### U1. Keep running in the tray
+
+- Tray icon (click to open, right-click to quit) and **Start Quack when I sign in**. Both off by default.
+- **Decision:** built on Windows APIs (`quack_shell.py`) instead of `pystray` and Pillow, so nothing new is installed on either PC.
+- **Decision:** hiding to the tray stops hands-free and wake mode and releases the speech models. A microphone that is on without a visible window is a surprise I did not want to ship.
+- **Decision:** sign-in startup uses your account's registry `Run` entry rather than a Startup folder shortcut (simpler, same effect). Starting this way skips the `.cmd` package check; launch with `Start Quack.cmd` once after updates that add packages.
+
+### U2. Windows notifications for reminders
+
+- Optional notification alongside the popup, sent from the tray icon. Windows' Do Not Disturb can hide it, so the popup remains.
+
+### U3. Global push-to-talk hotkey
+
+- Ctrl+Alt+Space by default, editable, off by default. Press to talk, press again to send. Quack's window comes forward so you can see the microphone is on.
+- Hotkeys without Ctrl, Alt or Win are refused, except F-keys.
+- U1 to U3 are one commit because they share one thread and the same settings code.
+- **Not tested by hand:** tray menu clicks, a real sign-in, and a real hotkey recording. The events behind them are tested.

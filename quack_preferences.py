@@ -17,6 +17,7 @@ from quack_models import (
 )
 from quack_planner import clock_time
 from quack_playback import ReplyPlayback
+from quack_shell import parse_hotkey
 from quack_setup import SETUP_LOG, log_setup, safe_detail
 from quack_theme import BODY, BORDER, INK, LIGHT_ACCENT, MUTED, PAPER, SOFT, WHITE
 from quack_wake import WakeGate
@@ -36,12 +37,24 @@ SETUP_OPTIONS = {
     "reply_echo_filter": "Filter speaker echo for spoken reply controls",
 }
 # Optional features. All are off by default so a small PC behaves as before.
-EXTRA_OPTIONS = {
+CONVERSATION_OPTIONS = {
     "split_list_items_with_model": (
         "Split spoken list items with the chat model",
-        "For phrases without commas, such as “milk eggs and bread”. Adds one short model call to that turn.",
+        "For “milk eggs and bread” said without commas. Adds one short model call to that turn.",
     ),
 }
+WINDOWS_OPTIONS = {
+    "keep_in_tray": (
+        "Keep running in the tray when closed",
+        "Reminders still appear. Automatic listening stops while Quack is hidden.",
+    ),
+    "start_with_windows": ("Start Quack when I sign in", "Starts quietly, in the tray if that is on."),
+    "windows_notifications": ("Also show reminders as Windows notifications", "The popup still appears."),
+    "push_to_talk_hotkey_enabled": (
+        "Push-to-talk hotkey in any program", "Press once to talk and again to send.",
+    ),
+}
+EXTRA_OPTIONS = {**CONVERSATION_OPTIONS, **WINDOWS_OPTIONS}
 
 
 class Preferences:
@@ -153,16 +166,26 @@ class Preferences:
         self.sync()
 
     def build_extras(self, extras):
-        row = 0
-        for field, (label, explanation) in EXTRA_OPTIONS.items():
-            button = tk.Checkbutton(extras, text=label, variable=self.setup_options[field], command=self.sync,
-                                    bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
-            button.grid(row=row, column=0, columnspan=2, sticky="w")
-            self.option_buttons.append(button)
-            self.note(extras, row + 1, explanation)
-            row += 2
-        self.entry(extras, row, "Time for a day without one", "default_reminder_time")
-        self.note(extras, row + 1, "Used for “remind me tomorrow” or a task due “Friday”.")
+        columns = []
+        for column, options in enumerate((CONVERSATION_OPTIONS, WINDOWS_OPTIONS)):
+            extras.columnconfigure(column, weight=1, uniform="extras")
+            frame = tk.Frame(extras, bg=PAPER)
+            frame.grid(row=0, column=column, sticky="new", padx=(0, 12))
+            frame.columnconfigure(1, weight=1)
+            row = 0
+            for field, (label, explanation) in options.items():
+                button = tk.Checkbutton(frame, text=label, variable=self.setup_options[field], command=self.sync,
+                                        bg=PAPER, fg=INK, activebackground=PAPER, selectcolor=PAPER, font=BODY)
+                button.grid(row=row, column=0, columnspan=2, sticky="w")
+                self.option_buttons.append(button)
+                self.note(frame, row + 1, explanation).configure(wraplength=330)
+                row += 2
+            columns.append((frame, row))
+        conversation, row = columns[0]
+        self.entry(conversation, row, "Time for a day without one", "default_reminder_time")
+        self.note(conversation, row + 1, "Used for “remind me tomorrow” or a task due “Friday”.").configure(wraplength=330)
+        windows, row = columns[1]
+        self.entry(windows, row, "Hotkey", "push_to_talk_hotkey")
 
     def build_center(self, center):
         center.columnconfigure(0, weight=1, uniform="model_cards")
@@ -546,6 +569,8 @@ class Preferences:
                 clock_time(settings.default_reminder_time)
             except ValueError:
                 raise ValueError("Enter the default reminder time as, for example, 9 AM or 17:30.") from None
+            if settings.push_to_talk_hotkey_enabled:
+                parse_hotkey(settings.push_to_talk_hotkey)
             if (settings.whisper_model, settings.whisper_device) != (before.whisper_model, before.whisper_device):
                 if not transcription_ready(settings):
                     raise ValueError("Download the selected Whisper model before applying.")

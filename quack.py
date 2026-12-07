@@ -26,7 +26,8 @@ from quack_theme import (
     LABEL, LIGHT_ACCENT, LIVE, MUTED, PAPER, PAUSED, REST, SLEEP, SOFT, WHITE,
 )
 from quack_wake import WakeGate
-from quack_windows import SingleInstance
+from quack_shell import DesktopShell
+from quack_windows import SingleInstance, set_start_with_windows
 
 
 BUSY_POLL_MS = 40
@@ -75,9 +76,14 @@ class Quack:
         self.live_reply = False
         self.last_reply = ""
         self.closed = threading.Event()
+        self.shell = None
+        self.told_about_tray = False
         self.build()
         self.set_ready()
         self.check_notebook()
+        self.start_desktop_shell()
+        if self.settings.start_with_windows:
+            self.update_sign_in_entry()  # Keeps the path right if the folder was moved.
         self.poll_timer = self.root.after(BUSY_POLL_MS, self.poll)
         threading.Thread(target=self.watch_reminders, daemon=True).start()
 
@@ -96,7 +102,7 @@ class Quack:
         root.geometry("750x720")
         root.minsize(540, 590)
         root.configure(background=PAPER)
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<Escape>", self.cancel_capture)
 
         shell = tk.Frame(root, bg=PAPER, padx=24, pady=18)
@@ -465,6 +471,8 @@ class Quack:
         for reminder in reminders:
             if reminder.id not in previous:
                 self.append("NOTICE", f"Reminder · {reminder.body}")
+                if self.settings.windows_notifications and self.shell is not None:
+                    self.shell.notify_user("Quack reminder", reminder.body)
         if reminders:
             if self.reminder_alert is None:
                 self.reminder_alert = ReminderAlert(self.root, self.dismiss_reminders, self.snooze_reminders)
@@ -509,6 +517,72 @@ class Quack:
         else:
             self.preferences.show()
 
+    def start_desktop_shell(self):
+        """Create the tray icon and hotkey that the current settings ask for."""
+        if self.shell is not None:
+            self.shell.close()
+            self.shell = None
+        settings = self.settings
+        hotkey = settings.push_to_talk_hotkey if settings.push_to_talk_hotkey_enabled else None
+        icon = settings.keep_in_tray or settings.windows_notifications
+        if not (icon or hotkey):
+            return
+        try:
+            self.shell = DesktopShell(lambda name: self.events.put(("shell", name)), icon=icon, hotkey=hotkey)
+        except (ValueError, OSError) as error:
+            quack_log.log_error("desktop shell", error)
+            self.append("NOTICE", f"Could not set up the tray or hotkey. {error}")
+
+    def update_sign_in_entry(self):
+        try:
+            set_start_with_windows(self.settings.start_with_windows)
+        except OSError as error:
+            quack_log.log_error("start with Windows", error)
+            self.append("NOTICE", "Could not change whether Quack starts when you sign in.")
+
+    def handle_shell_event(self, name):
+        if name == "show":
+            self.show_window()
+        elif name == "hotkey":
+            self.hotkey_pressed()
+        elif name == "icon_failed":
+            self.append("NOTICE", "Windows did not accept the Quack tray icon.")
+        elif name == "hotkey_failed":
+            self.append("NOTICE", f"{self.settings.push_to_talk_hotkey} is in use by another program. Choose another hotkey.")
+
+    def hotkey_pressed(self):
+        """Press once to talk and again to send, from any program."""
+        self.show_window()  # The window shows that the microphone is on.
+        if self.recording:
+            self.stop_capture()
+        elif not (self.busy or self.hands_free_enabled or self.settings_active) and self.audio_ready:
+            if self.open_microphone():
+                self.click_recording = True
+                self.update_controls()
+
+    def close_window(self):
+        if self.settings.keep_in_tray and self.shell is not None and self.shell.has_icon:
+            self.hide_to_tray()
+        else:
+            self.close()
+
+    def hide_to_tray(self):
+        # The microphone is never left on while there is no window to show it.
+        if self.recording:
+            self.release_capture()
+            self.microphone.close()
+            self.set_ready()
+        if self.hands_free_enabled:
+            self.stop_automatic()
+        self.root.withdraw()
+        if not self.busy and not self.settings_active:
+            # Let go of the speech models while idle. They load again when next used.
+            self.speech.close()
+            self.speech = Speech(self.settings, on_notice=lambda note: self.events.put(("NOTICE", note)))
+        if not self.told_about_tray:
+            self.told_about_tray = True
+            self.shell.notify_user("Quack is still running", "Reminders will still appear. Right-click the duck to quit.")
+
     def apply_settings(self, settings):
         previous = self.settings
         save_settings(settings)
@@ -522,6 +596,11 @@ class Quack:
         self.model_label.configure(text=settings.chat_model)
         self.audio_ready = transcription_ready(settings)
         self.voice_ready = playback_ready(settings)
+        desktop = ("keep_in_tray", "windows_notifications", "push_to_talk_hotkey_enabled", "push_to_talk_hotkey")
+        if any(getattr(settings, name) != getattr(previous, name) for name in desktop):
+            self.start_desktop_shell()
+        if settings.start_with_windows != previous.start_with_windows:
+            self.update_sign_in_entry()
         if self.wake_gate is not None and (settings.wake_phrase, settings.sleep_phrase) != (previous.wake_phrase, previous.sleep_phrase):
             self.wake_gate = WakeGate(settings.wake_phrase, settings.sleep_phrase)
 
@@ -591,24 +670,28 @@ class Quack:
                 self.stop_capture()
             return "break"
         self.press_event_time = event.time
+        if self.open_microphone() and pointer:
+            try:
+                self.deck.grab_set()
+            except tk.TclError:
+                pass
+        return "break"
+
+    def open_microphone(self):
+        """Start a push-to-talk recording. Return False if the microphone could not open."""
         self.talk.focus_set()
         try:
             self.microphone.start()
         except Exception as error:
             quack_log.log_error("push-to-talk microphone", error)
             self.set_ready("Could not open the default microphone. Check Windows sound and microphone permissions.")
-            return "break"
-        if pointer:
-            try:
-                self.deck.grab_set()
-            except tk.TclError:
-                pass
+            return False
         self.recording = True
         self.click_recording = False
         self.status.set("")
         self.capture_timer = self.root.after(30_000, self.stop_capture)
         self.update_controls()
-        return "break"
+        return True
 
     def release_talk(self, event):
         if not self.recording or self.click_recording:
@@ -932,6 +1015,11 @@ class Quack:
                     self.start_turn(text=message, dictated=True)
                 else:
                     self.set_ready()
+            elif event == "shell":
+                if value == "quit":
+                    self.close()
+                    return
+                self.handle_shell_event(value)
             elif event == "music_error":
                 self.status.set(f"Could not play awake music. {value}")
             elif event == "reply_started":
@@ -979,6 +1067,9 @@ class Quack:
 
     def close(self):
         self.closed.set()
+        if self.shell is not None:
+            self.shell.close()
+            self.shell = None
         self.notebook.planner.reminders_changed.set()
         if self.poll_timer is not None:
             self.root.after_cancel(self.poll_timer)
@@ -1015,7 +1106,12 @@ def main():
         return
     root = tk.Tk()
     quack_log.catch_unhandled(root)
-    Quack(root, instance)
+    app = Quack(root, instance)
+    if "--background" in sys.argv:  # Started at sign-in.
+        if app.settings.keep_in_tray and app.shell is not None and app.shell.has_icon:
+            root.withdraw()
+        else:
+            root.iconify()
     root.mainloop()
 
 

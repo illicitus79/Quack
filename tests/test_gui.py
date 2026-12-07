@@ -2,6 +2,7 @@
 import gc
 import time
 import tkinter as tk
+from dataclasses import replace
 
 import pytest
 
@@ -104,3 +105,46 @@ def test_snooze_from_the_alert(app):
     assert app.reminder_alert is None
     reminder = app.notebook.planner.reminders()[0]
     assert reminder.due_at > time.time() + 3500 and reminder.repeat == "daily@09:00"
+
+
+def test_closing_to_the_tray_and_back(app, monkeypatch):
+    shown = []
+
+    class FakeShell:
+        has_icon = True
+
+        def __init__(self, on_event, **options):
+            self.options = options
+
+        def notify_user(self, title, body):
+            shown.append(title)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(quack, "DesktopShell", FakeShell)
+    app.settings = replace(app.settings, keep_in_tray=True, windows_notifications=True)
+    app.start_desktop_shell()
+    app.root.deiconify()
+    app.close_window()
+    app.root.update()
+    assert app.root.state() == "withdrawn" and not app.closed.is_set()
+    app.notebook.planner.add_reminder("stretch", int(time.time()) - 5)
+    app.show_due_reminders(app.notebook.planner.reminders(through=time.time()))
+    app.handle_shell_event("show")
+    app.root.update()
+    assert app.root.state() == "normal"
+    assert shown == ["Quack is still running", "Quack reminder"]
+
+
+def test_hotkey_starts_and_sends_a_recording(app, monkeypatch):
+    app.audio_ready = True
+    sent = []
+    monkeypatch.setattr(app.microphone, "start", lambda: None)
+    monkeypatch.setattr(app.microphone, "finish", lambda: "audio")
+    monkeypatch.setattr(app, "start_turn", lambda **turn: sent.append(turn))
+    app.microphone.peak = 1000
+    app.hotkey_pressed()
+    assert app.recording and app.click_recording
+    app.hotkey_pressed()
+    assert not app.recording and sent == [{"audio": "audio"}]

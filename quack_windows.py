@@ -1,10 +1,33 @@
 """Windows features used by Quack, through ctypes so no extra package is needed."""
 import ctypes
+import sys
 from ctypes import wintypes
+from pathlib import Path
 
 
 ERROR_ALREADY_EXISTS = 183
 ANY_PROCESS = 0xFFFFFFFF
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def startup_command():
+    python = Path(sys.executable).with_name("pythonw.exe")
+    app = Path(__file__).resolve().with_name("quack.py")
+    return f'"{python if python.is_file() else sys.executable}" "{app}" --background'
+
+
+def set_start_with_windows(enabled, *, key_path=RUN_KEY):
+    """Add or remove Quack from the programs that start when this user signs in."""
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+        if enabled:
+            winreg.SetValueEx(key, "Quack", 0, winreg.REG_SZ, startup_command())
+            return
+        try:
+            winreg.DeleteValue(key, "Quack")
+        except FileNotFoundError:
+            pass
 
 
 def _kernel32():

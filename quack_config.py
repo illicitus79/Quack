@@ -63,6 +63,11 @@ class Settings:
     strict_wake_detection: bool = True
     split_list_items_with_model: bool = False
     default_reminder_time: str = "9 AM"
+    keep_in_tray: bool = False
+    start_with_windows: bool = False
+    windows_notifications: bool = False
+    push_to_talk_hotkey_enabled: bool = False
+    push_to_talk_hotkey: str = "Ctrl+Alt+Space"
 
     @property
     def qwen_cuda_voice(self):

@@ -66,6 +66,15 @@ On supported NVIDIA GPUs, **Install Qwen CUDA acceleration** adds a faster runti
 
 Settings are saved locally when you select **Apply settings**. Model downloads are explicit. Quack runs speech and transcription locally after setup.
 
+## Tray, notifications and hotkey
+
+These are off by default. Turn them on under **Settings → Extras**.
+
+- **Keep running in the tray when closed.** Closing the window leaves a duck icon in the notification area, and reminders still appear. Click it to open Quack, or right-click it to quit. Hands-free and wake mode stop while the window is hidden, and the speech models are released until next used.
+- **Start Quack when I sign in.** Adds Quack to your Windows startup programs.
+- **Also show reminders as Windows notifications.** The reminder popup still appears.
+- **Push-to-talk hotkey.** Press Ctrl+Alt+Space (editable) in any program to start talking, and again to send.
+
 ## Notebook commands
 
 Say or type any of these in the main window.

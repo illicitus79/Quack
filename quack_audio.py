@@ -3,7 +3,6 @@ import os
 import shutil
 import threading
 import wave
-from array import array
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -108,7 +107,10 @@ class Microphone:
         self.on_audio = None
 
     def start(self, on_audio=None):
+        import numpy as np  # Loaded here so the first audio callback is not delayed.
         import sounddevice as sd
+
+        self.numpy = np
 
         self.rate = int(sd.query_devices(kind="input")["default_samplerate"])
         self.frames.clear()
@@ -127,7 +129,9 @@ class Microphone:
 
     def _capture(self, data, _frames, _time, _status):
         samples = bytes(data)
-        self.level = max(map(abs, array("h", samples)), default=0)
+        values = self.numpy.frombuffer(samples, dtype="int16")
+        # Negate the minimum as a Python int: -32768 has no positive int16.
+        self.level = max(int(values.max()), -int(values.min())) if values.size else 0
         self.peak = max(self.peak, self.level)
         if self.on_audio is None:
             self.frames.append(samples)

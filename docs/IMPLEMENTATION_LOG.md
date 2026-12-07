@@ -24,6 +24,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | B1 | Time and date questions | Done |
 | B3 | Capitalize typed notes | Done |
 | P1 | Reduce idle wakeups | Done |
+| P2 | Cheaper microphone level meter | Done |
 
 ## Decisions and notes
 
@@ -98,3 +99,8 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - The window polls every 40 ms only while recording, listening or replying, and every 250 ms when idle.
 - The reminder thread sleeps until the next reminder is due (60 s at most) and wakes at once when one changes.
 - Measured on the main PC: idle CPU fell from 2.86 to 0.52 ms per second.
+
+### P2. Cheaper microphone level meter
+
+- The level is computed with NumPy, with the same result.
+- Measured on the main PC: 25.2 to 2.3 microseconds per audio block.

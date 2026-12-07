@@ -12,6 +12,12 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 
 | ID | Item | Status |
 | --- | --- | --- |
+| R3 | Automated tests | Done |
 
 ## Decisions and notes
 
+### R3. Automated tests
+
+- Added `tests/` with pytest covering the planner, notebook commands, wake gate, reply commands, sentence splitting, expression cues and settings loading. No microphone, Ollama or models are needed.
+- Written first, against the unchanged code (32 passed), so later items are checked against existing behavior.
+- **Decision:** pytest lives in `requirements-dev.txt`, not `requirements.txt`. The small PC never needs it to run Quack. To run the tests: `.venv\Scripts\python.exe -m pip install -r requirements-dev.txt`, then `.venv\Scripts\python.exe -m pytest`.

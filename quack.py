@@ -10,6 +10,7 @@ from tkinter import messagebox
 
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
 from quack_chat import OllamaChat, split_sentences
+from quack_clock import clock_reply
 from quack_config import load_settings, save_settings
 from quack_expression import wants_slower_repeat
 from quack_feedback import AwakeMusic, play_wake_cue
@@ -681,7 +682,9 @@ class Quack:
                 prepare_note = None
                 if (dictated or audio is not None) and self.settings.polish_dictated_notes:
                     prepare_note = self.prepare_dictated_note
-                answer = self.notebook.reply(text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note)
+                answer = clock_reply(text) or self.notebook.reply(
+                    text, suggest_topic=self.suggest_note_topic, prepare_note=prepare_note,
+                )
                 if answer is None:
                     self.events.put(("phase", "Thinking"))
                     self.reply_to_chat(text, playback)

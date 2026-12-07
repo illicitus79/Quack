@@ -21,6 +21,7 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 | R1 | Install new dependencies on update | Done |
 | R5 | Launcher checks the selected models | Done |
 | R6 | Isolate the virtual environment | Done |
+| B1 | Time and date questions | Done |
 
 ## Decisions and notes
 
@@ -78,3 +79,10 @@ Tracks the work from [IMPROVEMENTS.md](IMPROVEMENTS.md) on the `dev` branch. Eac
 - New environments no longer use `--system-site-packages`.
 - Existing environments are left as they are. The main PC's `.venv` is already isolated (it is Python 3.13, not 3.12). To rebuild the small PC's, delete `.venv` and run `Start Quack.cmd` while online. This is optional.
 - **Added:** setup falls back to `python` when the `py` launcher is missing, as it is on the main PC.
+
+### B1. Time and date questions
+
+- Added `quack_clock.py`: time, date and weekday questions are answered from the PC clock, with no model call.
+- Other date-related questions ("Is it the weekend yet?") now send today's date with that one message.
+- **Decision (differs from the plan):** the date is *not* in the system prompt. Tested there, `hermes3` announced the date in greetings. Parentheses around it confused granite. A plain sentence before the question worked on both and keeps Ollama's cache.
+- **Limitation:** neither model counts days reliably. "How many days until Christmas?" gave 15, 21 and 45 in tests (correct: 18), so counting questions do not get the date and the model should say it cannot tell.

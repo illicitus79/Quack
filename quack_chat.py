@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from quack_clock import spoken_date
 from quack_config import DEFAULT_CHAT_MODEL
 from quack_note_check import is_faithful
 
@@ -22,6 +24,11 @@ SYSTEM_PROMPT = (
     "For questions or requests, give the answer directly and cover each point once. Add detail when asked."
 )
 NOTEBOOK_QUESTION = re.compile(r"\b(?:notes?|notebook|tasks?|reminders?|(?:my|saved) (?:\w+ )?lists?)\b", re.IGNORECASE)
+# Questions that need today's date. Counting days is left out: small models get the sum wrong.
+DATE_QUESTION = re.compile(
+    r"\b(?:today|tonight|tomorrow|yesterday|date|weekend|what day|which day|"
+    r"(?:this|next|last) (?:week|month|year)|what (?:month|year))\b", re.IGNORECASE,
+)
 NOTEBOOK_HELP = (
     " If asked about saved data, say you could not check it in this reply and suggest opening Notes & lists. "
     "Do not claim that a particular item, topic, section, or button exists."
@@ -276,7 +283,12 @@ class OllamaChat:
         self.ensure_server()
         user = {"role": "user", "content": text}
         prompt = SYSTEM_PROMPT + NOTEBOOK_HELP if NOTEBOOK_QUESTION.search(text) else SYSTEM_PROMPT
-        messages = [{"role": "system", "content": prompt}, *self.history, user]
+        # Facts for this turn go on the last message: the cached start of the conversation stays valid,
+        # and small models would otherwise bring up the date in unrelated replies.
+        sent = user
+        if DATE_QUESTION.search(text):
+            sent = {"role": "user", "content": f"Today is {spoken_date(datetime.now())}. {text}"}
+        messages = [{"role": "system", "content": prompt}, *self.history, sent]
         stream = None
         if on_sentence is not None or on_text is not None:
             stream = ReplyStream(on_sentence, on_text=on_text, keep_recap=bool(RECAP_REQUEST.search(text)))

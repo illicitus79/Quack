@@ -31,3 +31,12 @@ def test_history_keeps_the_last_four_exchanges():
         chat.reply(f"Message {number}")
     assert len(chat.history) == 8
     assert chat.history[0]["content"] == "Message 2"
+
+
+def test_date_is_sent_only_with_date_questions():
+    chat = FakeChat(answer("Monday."), answer("Ha."))
+    chat.reply("Is it the weekend yet?")
+    assert chat.payloads[0]["messages"][-1]["content"].startswith("Today is ")
+    assert chat.history[0]["content"] == "Is it the weekend yet?"
+    chat.reply("Tell me a joke.")
+    assert chat.payloads[1]["messages"][-1]["content"] == "Tell me a joke."

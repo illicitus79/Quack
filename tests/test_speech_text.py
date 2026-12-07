@@ -45,3 +45,13 @@ def test_expression():
     assert not wants_slower_repeat("Drive slower.")
     assert sentence_tone("Congratulations on the new job!") == "Cheerful"
     assert sentence_tone("The shop opens at nine.") == "Neutral"
+
+
+def test_long_answers_are_voiced_a_line_or_sentence_at_a_time():
+    from quack_chat import speech_pieces
+
+    answer = "Here are your notes:\n1. Buy milk\n2. Call the bank. Ask about fees."
+    assert list(speech_pieces(answer)) == ["Here are your notes:", "1. Buy milk", "2. Call the bank.", "Ask about fees."]
+    assert list(speech_pieces("alpha beta, gamma delta epsilon", limit=14)) == ["alpha beta,", "gamma delta", "epsilon"]
+    assert list(speech_pieces("x" * 25, limit=10)) == ["x" * 10, "x" * 10, "x" * 5]
+    assert list(speech_pieces("  \n ")) == []

@@ -116,6 +116,22 @@ def split_sentences(text):
         yield remaining
 
 
+def speech_pieces(text, limit=300):
+    """Cut text into lines and sentences short enough to voice one at a time."""
+    for line in text.splitlines():
+        for sentence in split_sentences(line):
+            while len(sentence) > limit:
+                # Prefer to break after a comma or semicolon, otherwise between words.
+                cut = max(sentence.rfind(mark, 0, limit) for mark in (", ", "; "))
+                if cut < limit // 3:
+                    cut = sentence.rfind(" ", 0, limit)
+                cut = cut + 1 if cut > 0 else limit
+                yield sentence[:cut].strip()
+                sentence = sentence[cut:].strip()
+            if sentence:
+                yield sentence
+
+
 class ReplyStream:
     def __init__(self, on_sentence=None, *, on_text=None, keep_recap=False):
         self.on_sentence = on_sentence

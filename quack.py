@@ -9,7 +9,7 @@ from contextlib import closing
 from tkinter import messagebox
 
 from quack_audio import Microphone, Speech, playback_ready, transcription_ready
-from quack_chat import OllamaChat, split_sentences
+from quack_chat import OllamaChat, speech_pieces, split_sentences
 from quack_clock import clock_reply
 from quack_config import PIPER_ENGINE, load_settings, save_settings
 from quack_context import relevant_entries
@@ -845,7 +845,8 @@ class Quack:
                 else:
                     self.events.put(("notebook_reply", answer))
                     if playback is not None:
-                        sentences = split_sentences(answer) if self.settings.automatic_expression else (answer,)
+                        # Qwen takes a long time over a whole list, so it gets one line or sentence at a time.
+                        sentences = (answer,) if self.settings.speech_engine == PIPER_ENGINE else speech_pieces(answer)
                         self.play_reply(sentences, playback, context=text)
         except Exception as error:
             quack_log.log_error("turn", error)

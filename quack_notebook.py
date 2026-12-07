@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS completed_list_items (
 SHOW = r"(?:show(?: me)?|read(?: back| me)?|open|retrieve|list)"
 OWNER = r"(?:(?:my|the) )?"
 NOTE_SHOW = rf"(?:{SHOW}|fetch(?: me)?|get(?: me)?|pull up)"
+# Other ways of asking to see something. Used only where "notes" or "my … list" follows.
+BRING = (r"(?:bring(?: me)?(?: up| out)?|pull (?:up|out)|display|let me (?:see|hear)|(?:can|could|may) i (?:see|hear|have)|"
+         r"i(?: want| need|'d like| would like) to (?:see|hear))")
+NOTES_ASK = rf"(?:{NOTE_SHOW}|{BRING}|give me)"
 NOTE_REFERENCE = r"(?:(?:my|the|that|this) )?"
 NOTE_SEARCH_REFERENCE = r"(?:(?:a|any|some|my|our|the|that|this) )?(?:saved )?notes?"
 NOTE_RELATION = r"(?:about|on|for|containing|around|regarding|related to)"
@@ -66,10 +70,10 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("edit_note", rf"(?:edit|change|update) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) to(?: say)?(?:\s*[:,]\s*|\s+)([\s\S]+)"),
     ("delete_task", rf"{DELETE} {OWNER}task (?!.*\blist\b)(.+)"),
     ("delete_reminder", rf"{DELETE} {OWNER}reminder (?!.*\blist\b)(.+)"),
-    ("dated_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:from )?(today|yesterday|this week|last week|this month)"),
-    ("note_topics", rf"(?:{NOTE_SHOW} {OWNER}note topics|what note topics do i have)"),
-    ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
-    ("topic_notes", rf"(?:{NOTE_SHOW}|find(?: me)?) {NOTE_COLLECTION} (?:{TOPIC_PREFIX}|for (?:the )?topic )(.+)"),
+    ("dated_notes", rf"(?:{NOTES_ASK}|find(?: me)?) {NOTE_COLLECTION} (?:from )?(today|yesterday|this week|last week|this month)"),
+    ("note_topics", rf"(?:{NOTES_ASK} {OWNER}note topics|what note topics do i have)"),
+    ("topic_notes", rf"(?:{NOTES_ASK}|find(?: me)?) {NOTE_COLLECTION} in (?:the )?(.+?) topic"),
+    ("topic_notes", rf"(?:{NOTES_ASK}|find(?: me)?) {NOTE_COLLECTION} (?:{TOPIC_PREFIX}|for (?:the )?topic )(.+)"),
     ("find_notes", (
         rf"(?:{NOTE_SHOW}|find(?: me)?|search(?: for)?|look up|tell me(?: about)?|share(?: with me)?|"
         r"is there|are there|do (?:i|we|you) have|have (?:i|we|you) saved) "
@@ -77,8 +81,12 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     )),
     ("find_notes", rf"what (?:does|do) {NOTE_SEARCH_REFERENCE} {NOTE_RELATION} (.+?) say"),
     ("file_note", rf"(?:file|move) {NOTE_REFERENCE}note {NOTE_RELATION} (.+?) (?:under|into) (.+)"),
-    ("last_note", rf"{NOTE_SHOW} {OWNER}(?:last|latest|most recent) note"),
-    ("notes", rf"(?:{NOTE_SHOW} {NOTE_COLLECTION}|what notes do i have)(?: (?:grouped )?by topics?)?"),
+    ("last_note", rf"{NOTES_ASK} {OWNER}(?:last|latest|most recent) note"),
+    ("notes", (
+        rf"(?:{NOTES_ASK} {NOTE_COLLECTION}|what notes (?:do i have|have i (?:got|saved))|"
+        r"what are (?:all (?:of )?)?(?:my|the) (?:saved )?notes|do i have (?:any )?(?:saved )?notes)"
+        r"(?: (?:grouped )?by topics?)?"
+    )),
     ("notes_location", r"(?:tell me )?where (?:are|can i find|(?:do|did) you (?:save|store)) (?:(?:my|the|your) )?(?:saved |personal )?notes(?: (?:saved|stored))?"),
     ("save_topic_note", (
         rf"(?:{NOTE_SAVE}|save(?: this(?: as a note)?)?) {TOPIC_PREFIX}({TOPIC_NAME})"
@@ -86,7 +94,7 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     )),
     ("save_note", rf"{NOTE_SAVE}(?:(?:\s*[:,]\s*|[.!?]\s+|\s+(?:(?:that says|saying|that)\s+)?)([\s\S]+))?"),
     ("save_note", r"save (?:this as a note|this to my notes)(?:\s*[:,]\s*|[.!?]\s+|\s+)([\s\S]+)"),
-    ("lists", rf"(?:{SHOW} (?:all )?{OWNER}(?:saved )?lists|what lists do i have)"),
+    ("lists", rf"(?:(?:{SHOW}|{BRING}) (?:all )?{OWNER}(?:saved )?lists|what lists do i have)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?list (?:called|named) (.+)"),
     ("create_list", r"(?:create|make|start) (?:me )?(?:a new |a |new |my )?(\S.*?) list"),
     ("rename_list", rf"rename {OWNER}(.+?) list to (.+)"),
@@ -103,6 +111,7 @@ COMMANDS = tuple((action, re.compile(pattern, re.IGNORECASE)) for action, patter
     ("open_items", rf"what(?:'s| is) (?:left|still open) (?:on|in) {LIST_REFERENCE}"),
     ("read_list", rf"(?:{SHOW}|what(?:'s| is) (?:in|on)|what do i have (?:in|on)) {OWNER}list (?:called|named) (.+)"),
     ("read_list", rf"(?:{SHOW}|what(?:'s| is) (?:in|on)|what do i have (?:in|on)) {OWNER}(.+?) list"),
+    ("read_list", rf"{BRING} (?:my|the) (.+?) list"),
     ("help", r"(?:(?:keep|save|store|manage) (?:my )?(?:notes|lists|notes and lists)|(?:create|make|start) (?:a |a new |new )?list)"),
 ))
 HELP = 'Try “Show my notes by topic,” “Add milk to my shopping list,” or “Check off milk on my shopping list.”'

@@ -62,6 +62,7 @@ Upgrading a copy of the main PC's notebook (database version 0 to 2) left every 
 | A1 | Chat model reads the notebook | Done (off by default) |
 | A2 | Keep chat history across restarts | Done (off by default) |
 | FIX | Problems found reviewing my own changes | Fixed |
+| FIX2 | Asking to see notes in other words | Fixed |
 
 ## Decisions and notes
 
@@ -240,3 +241,9 @@ Each was reproduced with a failing test first (`tests/test_regressions.py`, `tes
 - "Remind me to take daily vitamins at 9" read "daily" as a repeat and failed. Adverbs now count only when used as a time.
 - A task mentioning a past time ("what I started this morning") was refused. It is now saved as written.
 - Hiding to the tray during a spoken reply left the reply-command microphone on. It now closes.
+
+### FIX2. Asking to see notes in other words
+
+- Reported by you: "Can you bring out all my notes?" went to the chat model, which said it had no access.
+- "Bring up/out", "pull out", "display", "let me see", "can I see", "I want to see" and "what are my notes" now work for notes, and most of them for lists and tasks.
+- **Decision:** the new wordings need "my/the" or "notes", so "give me a packing list" and "notes on photosynthesis" still go to the chat model.

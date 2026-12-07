@@ -87,7 +87,7 @@ Say or type any of these in the main window.
 | --- | --- |
 | Save a note | “Take a note that the bins go out on Tuesday.” |
 | Save a note under a topic | “Save a note under Travel: Pack a charger.” |
-| List all notes by topic | “Show all my notes by topic.” |
+| List all notes by topic | “Show all my notes by topic.” / “Bring up my notes.” / “What are my notes?” |
 | Read notes in a topic | “Show my notes under Travel.” |
 | List saved topics | “Show my note topics.” |
 | Find and read notes | “Is there any note related to point of sale?” / “What does my note about the bins say?” |

@@ -58,7 +58,9 @@ DURATIONS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 6048
 DURATION_PART = re.compile(r"(.+?)\s+(seconds?|minutes?|hours?|days?|weeks?)\b")
 TIME_HELP = "Give me a time such as ‘in 10 minutes,’ ‘tomorrow at 9 AM,’ or ‘Friday at 17:30.’"
 READ_REQUEST = re.compile(
-    r"^(?:show(?: me)?|list|read(?: me)?(?: out| back)?|tell me(?: about)?|give me|display|fetch(?: me)?|pull up)\s+",
+    r"^(?:show(?: me)?|list|read(?: me)?(?: out| back)?|tell me(?: about)?|give me|display|fetch(?: me)?|"
+    r"pull (?:up|out)|bring(?: me)?(?: up| out)?|let me (?:see|hear)|(?:can|could|may) i (?:see|hear|have)|"
+    r"i(?: want| need|['’]d like| would like) to (?:see|hear))\s+",
     re.IGNORECASE,
 )
 READ_QUESTION = re.compile(
